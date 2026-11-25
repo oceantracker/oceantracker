@@ -1,7 +1,7 @@
 from  copy import deepcopy, copy
 import numpy as np
 import json, math
-from os import path
+from os import path, makedirs
 from datetime import datetime,date, timedelta
 import traceback
 
@@ -17,12 +17,10 @@ def read_JSON(file_name):
         with open(file_name, 'r') as fp:
             d=json.load(fp)
     except Exception as e:
-        print( 'Oeantracker: Error>> Could not read json file, may not be a valid json' + file_name)
+        print( 'Oeantracker: Error>> Could not read json file, may not be a valid json,or file location does not exist' + file_name)
         raise(e)
 
     return d
-
-
 
 #Store as JSON a numpy.ndarray or any nested-list composition.
 class MyEncoder(json.JSONEncoder):
@@ -100,18 +98,31 @@ class MyEncoder(json.JSONEncoder):
             print(' JSON encode error- oceantracker ignoring object type ' + str(type(obj)) + ' value=' + str(obj))
             return f'Bad json value, unencodable type {str(type(obj))}  values= {str(obj)}'
 
+def json_file_name(file_name):
+    # name write_JSON writes to, ie. with ".json" added if the name does not end with it
+    # (not just ".json" anywhere in the path, which matches dir names containing ".json")
+    return file_name if file_name.lower().endswith('.json') else file_name + '.json'
+
 def write_JSON(file_name,d, indent=4):
     # aviod changing given file name
-    if '.json' in file_name.lower():
-        fn = file_name
-    else:
-        fn=file_name+'.json'
+
+    dir_name = path.dirname(file_name)
+    # dir_name is '' for a file name without a dir, ie. in the current dir
+    if dir_name != '' and not path.isdir(dir_name):
+        try:
+            makedirs(dir_name)
+
+        except Exception as e:
+            print(f'Error>>  Could not create dir to write json file "{file_name}", dir location or drive does not exist?')
+            raise (e)
+
+    fn = json_file_name(file_name)
     try:
         with open(fn, mode='w') as fp:
             json.dump(d, fp, cls=MyEncoder, indent=indent)
 
     except Exception as e:
-        print('Error>>  Failed to write json file ="' + file_name +'"')
+        print(f'Error>>  Failed to write json file ="{file_name}", file location does not exist or other error?')
         raise(e)
     pass
 

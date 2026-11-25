@@ -28,18 +28,21 @@ class _BaseReader(ParameterBaseClass):
         self.add_default_params(
             input_dir= PVC(None, str, is_required=True),
             file_mask= PVC(None, str, is_required=True, doc_str='Mask for file names, eg "scout*.nc", finds all files matching in  "input_dir" and its sub dirs that match the file_mask pattern'),
-            geographic_coords= PVC(None, bool, doc_str='Read file coords as geographic values,normaly auto-detects if in geographic coords, using this setting  forces reading as geograraphic coord if auto-dectect fails',
-                                     expert=True),
+            hindcast_catalog_cache_file=PVC(None, str,expert=True,
+                    doc_str='Speed startup by reading a hindcast files/variable catalog json file, if found otherwise create catalog for future runs. Must give full dir and name, eg C:\temp\my_hindcast_catalog.json, if issues delete catalog file to rebuild it or set this param=None'),
+
+            geographic_coords= PVC(None, bool, expert=True ,
+                    doc_str='Read file coords as geographic values,normaly auto-detects if in geographic coords, using this setting  forces reading as geograraphic coord if auto-detect fails',
+                                    ),
             time_buffer_size= PVC(24, int, min=2, doc_str='This reader parameter has be removed,  now a top level setting , use  setting "time_buffer_size"', obsolete=True),
-            load_fields= PLC(None, str,
+            load_fields= PLC(None, str, make_list_unique=True,
                                doc_str=' A list of names of any additional variables to read and interplolate to give particle values, eg. a concentration field (water_veloctiy, tide and water_depth fields are always loaded). If a given name is in field_variable_map, then the mapped file variables will be used internally and in output. If not the given file variable name will be used internally and in particle property output. For any additional vector fields user must supply a file variable map in the "field_variable_map" parameter',
-                               make_list_unique=True),
+                              ),
             required_feilds=PLC(['water_depth'], str,
-                                doc_str='List of internal variables that must be in the hindcast (water_velocity is deal with separately)'),
+                                doc_str='List of internal variables that must be in the hindcast (water_velocity is dealt with separately)'),
             required_grid_variables=PLC(['time', 'x', 'y'], str,
                                 doc_str='List of internal variables that must be in the hindcast'),
             required_dimensions=PLC([], str,    doc_str='List of internal dimension_map names that must be in the hindcast'),
-
             one_based_indices= PVC(False, bool, doc_str='File has indices starting at 1, not pythons zero, eg node numbers in triangulation/simplex'),
             EPSG_code= PVC(None, int, doc_str='integer code for coordinate transform of hydro-model, only used if setting "use_geographic_coords"= True and hindcast not in geographic coords, EPSG for New Zealand Transverse Mercator 2000 = 2193, find codes at https://spatialreference.org/'),
             max_numb_files_to_load= PVC(10 ** 7, int, min=1,
@@ -64,8 +67,8 @@ class _BaseReader(ParameterBaseClass):
                             ),
 
         field_variables= PLC(None, str, obsolete=True, doc_str=' parameter obsolete, use "load_fields" parameter, with field_variable_map if needed', make_list_unique=True),
-
         drop_variables= PLC(None, str, expert=True, doc_str='List of problematic file variable names to ignore, eg non-critcal variables not present in all files/all times', make_list_unique=True),
+        ignore_time_gaps=PVC(False, bool,doc_str='Keep running even if gaps due to missing time steps/files are found'),
         regrid_z_to_sigma_levels = PVC(True, bool,
                 doc_str='much faster 3D runs by re-griding hydo-model fields for S-layer or LSC vertical grids (eg. SCHISM),  into uniform sigma levels on read based on sigma most curve z_interface profile. Some hydo-model are already uniform sigma, so this param is ignored, eg ROMS')
 
@@ -122,11 +125,6 @@ class _BaseReader(ParameterBaseClass):
     # core reader processes
 
     def initial_setup(self):
-        # build data set from reader builder catalog
-
-        # map variable internal names to names in NETCDF file
-        # set update default value and vector variables map  based on given list
-        # first build data set
 
         self._build_hori_and_vert_grids()
 
@@ -149,32 +147,13 @@ class _BaseReader(ParameterBaseClass):
 
     def final_setup(self):      pass
 
-    def detect_vel_var_and_if_3D(self, dataset):
-        # work out if vel or depth aver. vel is present and if these are 2D
-        # hindcast is 3D if velocity has any z dim
-        params= self.params
-        fvm = params['field_variable_map']
-        gvm = params['grid_variable_map']
-        dm = params['dimension_map']
-        file_vars = dataset.info['variables']
 
-        if fvm['water_velocity'][0] in file_vars:
-            vel_vars = fvm['water_velocity']
-        elif fvm['water_velocity_depth_averaged'][0] in file_vars:
-            vel_vars =fvm['water_velocity_depth_averaged']
-        else:
-            vel_vars=None
-        # see if vel has any z dimensions
-        if vel_vars is not None:
-            is3D = any([d in file_vars[vel_vars[0]]['dims'] for d in params['all_z_dims']])
-        else:
-            is3D= False
-        return vel_vars, is3D
 
     def _build_hori_and_vert_grids(self, ):
         params = self.params
         grid = self.grid
         info = self.info
+
         self.build_hori_grid(grid)
         self._construct_hori_grid_variables()
         si.msg_logger.hori_line('Hindcast info')
@@ -268,7 +247,7 @@ class _BaseReader(ParameterBaseClass):
         grid = self.grid
 
         msg_logger = si.msg_logger
-        msg_logger.progress_marker('Starting grid setup',tabs=0)
+        msg_logger.msg('Starting grid setup',tabs=1)
 
         # node to cell map
         t0 = perf_counter()
@@ -514,7 +493,7 @@ class _BaseReader(ParameterBaseClass):
 
         if not self.are_time_steps_in_buffer(time_sec):
 
-            self.start_update_timer()
+            self.start_update_timer(add_to_timer_tree=False)  # already timed as "Reading hindcast"
             self.fill_time_buffer(time_sec)  # get next steps into buffer if not in buffer
 
             self.stop_update_timer()
@@ -584,7 +563,7 @@ class _BaseReader(ParameterBaseClass):
         bi['time_steps_in_buffer'] = nt_available.tolist()
         num_read = nt_available.size
         bi['buffer_available'] -= num_read
-        si.msg_logger.progress_marker(f' read {num_read:3d} time steps in  {perf_counter() - t0:3.1f} sec, from {info["input_dir"]} ', tabs=2)
+        si.msg_logger.progress_marker(f' read {num_read:3d} time steps in  {perf_counter() - t0:3.1f} sec, from {params["input_dir"]} ', tabs=2)
 
 
     def read_field_data(self, name, field, nt_index=None):

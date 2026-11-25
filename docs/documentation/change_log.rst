@@ -7,6 +7,37 @@ Change log
 Note: All commits that change either model in- or output in any way are labeled as "breaking changes", excluding bug-fixes
 
 
+Version '0.5.3.12 (unreleased)'
+_______________________________
+
+Breaking changes
+----------------
+
+#. The default time integration is now second order Runge-Kutta (RK2), previously fourth order (RK4).
+   RK2 needs half the velocity interpolations and cell searches per time step, and with linearly interpolated velocity fields RK4 does not improve accuracy over RK2.
+   `Mørk, Nordam and Rühs (2025) <https://doi.org/10.5194/gmd-18-7831-2025>`_ showed that RK4 with linear interpolation only reaches second-order accuracy,
+   and the `KELP v1.0 <https://doi.org/10.48550/arXiv.2611.18528>`_ preprint (Kuznetsov et al., 2026) found RK2 and RK4 gave the same error with linear time interpolation,
+   and uses RK2 as its default. See :doc:`integration methods </documentation/features/integration_methods>`.
+   To reproduce results of earlier versions set the solver parameter ``RK_order=4``.
+
+Version '0.5.3.11 2026-11-19'
+_____________________________
+
+Bug fixes
+---------
+
+#. Fixed the connectivity of age-based statistics with ``max_count_per_particle`` being too small by a factor ``age_bin_size/update_interval``.
+   The connectivity now uses the new unique-per-age-bin counts as denominators when ``max_count_per_particle`` is set.
+#. Manually updated particle properties were not set to their initial value when a particle was released.
+   New particles were given zeros (after a particle buffer expansion) or the values of a particle removed from the buffer after it died.
+   This affected e.g. ``max_count_per_particle`` in statistics (new particles could inherit a count and never be counted), event logger flags,
+   ``SettleInPolygon``, and properties drawn at release.
+#. ``TerminalVelocity`` with a ``variance`` gave every particle a terminal velocity of zero, as the individual values were never drawn.
+#. ``LogPolygonEntryAndExit`` never updated which polygon particles are inside, so it only logged spurious entries into the first polygon.
+#. ``DownstreamPointRelease`` did not record its release pulses, so the age-based "released" counts were zero for these release groups.
+#. Runs crashed when the ``max_particles`` setting was reached, now the release pulses which would exceed ``max_particles``
+   are not released, with a strong warning when the first pulse is not released.
+
 Version '0.5.3.10 2026-11-04'
 _____________________________
 

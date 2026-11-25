@@ -5,6 +5,8 @@ from dataclasses import  dataclass, field
 from _datetime import datetime
 from typing import List, ClassVar
 import numpy as np
+from typing_extensions import Reader
+
 from oceantracker.util import  time_util, basic_util
 
 crumb_seperator= ' >> '
@@ -19,7 +21,8 @@ def merge_params_with_defaults(params, default_params, msg_logger, caller=None, 
     unknown keys and obsolete parameters are errors, deprecated parameters give a strong warning.
     A nested default dict containing control_key_allow_unknown_keys=True accepts keys it does not define.
     check_keys=False skips all key checks, eg while trying out candidate readers,
-    the caller must then call check_param_keys on the given params itself.
+    the caller must then check the keys itself, eg with check_param_keys
+    or, as setup_reader does for the found reader, by merging again with check_keys=True.
     '''
     if params is None : params ={}
     given_params = deepcopy(params)
@@ -47,7 +50,11 @@ def merge_params_with_defaults(params, default_params, msg_logger, caller=None, 
         msg =f'Parameter "{key}"'
         if key not in params: params[key] = None  # add None /not given if not present
 
-        if isinstance(item,(_ParameterBaseDataClassChecker,ParameterMapAlternativesChecker)):
+        if isinstance(item,ReaderMapAlternativesChecker):
+            continue  # if not user given, delay merge till variables in file are known, tp check against alternatines
+
+        elif isinstance(item,_ParameterBaseDataClassChecker):
+            # do merge with defaults
             params[key] = item.get_value(key, params[key], msg_logger, caller)
 
         elif type(item) == dict:
@@ -342,12 +349,12 @@ class ParameterCoordsChecker(_ParameterBaseDataClassChecker):
 
         return value
 
-# specilsed checkser for hindcast variable maps
-class ParameterMapAlternativesChecker(object):
-    # checks maps, if no user value given seeks map amonst avaible alternatives
+# specialised checkers for hindcast variable maps, where there may be more than one option in map
+class ReaderMapAlternativesChecker(object):
+    # checks maps, if no user value given seeks map amongst available alternatives in file
     # used in  field, dimension and grid  maps to hindcast file variables
-    # reqruires manual/external of class  code to check against alteratices
-    # if user value/map given, then this is assues this is correct and does not look at alternatives
+    # requires manual/external of class  code to check against alteratices
+    # if user value/map given, then this is assuming this is correct and does not look at alternatives
     def __init__(self,alternatives,data_type=str, doc_str :str =None):
 
         if type(alternatives) == data_type:
@@ -360,7 +367,7 @@ class ParameterMapAlternativesChecker(object):
 
     def check_value(self, key, value, msg_logger, caller):
         if type(value) != self.data_type:
-            msg_logger.msg(f'Parameter {key} must be type {self.data_type}, got vale {str(v)} of type {str(type(v))}', caller=caller, error = True,
+            msg_logger.msg(f'Parameter {key} must be type {self.data_type}, got value {str(value)} of type {str(type(value))}', caller=caller, error = True,
                        hint=f'Given key values are,  {key} = {str(value)}')
         return value
 
@@ -383,7 +390,10 @@ class ParameterMapAlternativesChecker(object):
                 return a
         return  None
 
-class ParameterListMapAlternativesChecker(ParameterMapAlternativesChecker):
+    def get_default(self):
+        return [] if self.alternatives is None else self.alternatives
+
+class ReaderListMapAlternativesChecker(ReaderMapAlternativesChecker):
 
     def __init__(self,alternatives,data_type=str, doc_str :str =None):
 

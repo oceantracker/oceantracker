@@ -37,8 +37,8 @@ class FieldGroupManager(ParameterBaseClass):
 
         self.reader, add_info = self._make_a_reader(reader_params)
         # write catalog
-        json_util.write_JSON(path.join(si.run_info.run_output_dir, f'hindcast_catalog{info["gridID"]:03d}'),
-                             self.reader.dataset.info)
+        json_util.write_JSON(path.join(si.run_info.run_output_dir, f'reader_info_{info["gridID"]:03d}'),
+                             self.reader.info)
         self.interpolator = self._set_up_interpolator( self.reader)
 
         if gridID == 0:
@@ -117,7 +117,7 @@ class FieldGroupManager(ParameterBaseClass):
 
         # set buffer index from this time and next inside stepinfo
         # get next two buffer time steps around the given time in reader ring buffer
-        # plus global time step locations and time ftactions od timre step and put results in interpolators step info numpy structure
+        # plus global time step locations and time fractions od timre step and put results in interpolators step info numpy structure
         info = self.info
         grid =self.reader.grid
         info['current_hydro_model_step'], info['current_buffer_steps'], info['weight_time_steps'] = self.reader._time_step_and_buffer_offsets(time_sec)
@@ -163,7 +163,6 @@ class FieldGroupManager(ParameterBaseClass):
             # 2D run
             self.interpolator.update_tide_waterdepth(fields,info['current_buffer_steps'], info['weight_time_steps'],
                                                      active)
-
     def _make_a_reader(self, reader_params):
         # build a readers
         reader = setup_reader.make_a_reader_from_params(reader_params)
@@ -177,7 +176,7 @@ class FieldGroupManager(ParameterBaseClass):
         # tag field group as 3D etc
         add_info= {}
         for n in ['is3D', 'geographic_coords','has_A_Z_profile','has_open_boundary',
-                  'has_bottom_stress','start_time','end_time','input_dir']:
+                  'has_bottom_stress','start_time','end_time']:
             add_info[n] = reader.info[n]
         return reader, add_info
 

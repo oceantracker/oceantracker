@@ -1,121 +1,114 @@
 import xarray as xr
 import numpy as np
 from copy import copy, deepcopy
-from os import path
-from glob import  glob
 
+from numba.np.arraymath import np_asarray
+from scipy import stats
+from time import perf_counter
+from operator import itemgetter
+from os import path, makedirs
+from pathlib import Path
 from numba.core.typing import signature
-
+import pickle
 from oceantracker.shared_info import shared_info as si
 from oceantracker import definitions
+from oceantracker.util import json_util
 from oceantracker.util import  time_util, json_util,basic_util
 from oceantracker.reader._oceantracker_dataset import OceanTrackerDataSet
-from oceantracker.util.parameter_checking import ParameterMapAlternativesChecker, ParameterListMapAlternativesChecker
+from oceantracker.util.parameter_checking import ReaderMapAlternativesChecker, ReaderListMapAlternativesChecker
 from oceantracker.util.parameter_checking import ParamValueChecker, ParameterListChecker, check_param_keys
+from oceantracker.field_group_manager import get_file_info
 
 
-def make_a_reader_from_params(users_reader_params):
+def make_a_reader_from_params(reader_params):
+    t0 = perf_counter()
+    ml = si.msg_logger
 
-    _check_input_dir(users_reader_params)
-    dataset = OceanTrackerDataSet(users_reader_params)
+    # get  file_info, var_info, dim_info from cataloging hindcast or reading cached version
+    cache_file  = reader_params['hindcast_catalog_cache_file']  if 'hindcast_catalog_cache_file' in reader_params else None
+    # write_JSON adds ".json" if not in the name, so look for the cache under the name it was written to
+    if cache_file is not None: cache_file = json_util.json_file_name(cache_file)
 
-    # detect reader format and add clas_name to params
-    reader = _detect_hydro_file_format(users_reader_params, dataset)
-    reader_params = reader.params # params may have changed
+    t1 = perf_counter()
+    ml.msg('Building hindcast file catalog')
+    # params not merged yet so check what's given
+    if cache_file is not None and path.isfile(cache_file):
+        # read old version
+        ml.msg(f'Reading cached hindcast catalog: "{cache_file}"',tabs=2)
+        ds = json_util.read_JSON(cache_file)
+        file_info, var_info, dim_info = itemgetter("file_info", "var_info", "dim_info")(ds)
+        # rebuild xarray of times in each file from json
+        for f in ds['file_info']:
+            if f['time'] is None: continue
+            f['time'] = xr.DataArray(data = np.asarray(f['time']),dims = f['time_dim'],attrs=f['time_attr'])
 
-    # discard problematic variables
-    for file_var in reader_params['drop_variables']:
-        if file_var in reader.dataset.info['variables']:
-            del reader.dataset.info['variables'][file_var]
+    else:
+        # create new catalog
+        file_info, var_info, dim_info = get_file_info.build_hindcast_info(reader_params)
+        if cache_file is not None and not path.isfile(cache_file):
+            # save the catalog if file not already there
+            ml.msg(f'Saving new cached hindcast json catalog "{cache_file}"',tabs=1)
+            ds =  dict(file_info=deepcopy(file_info), var_info=var_info, dim_info=dim_info)
+            # convert file_info times in dict info to load later  for json
+            for f in ds['file_info']:
+                if f['time'] is None: continue
+                f['time_dim'] = f['time'].dims[0]
+                f['time_attr'] = f['time'].attrs
+                f['time'] = f['time'].data # make a numpy array
+            json_util.write_JSON(cache_file,ds)
+    ml.progress_marker('Built catalog', start_time=t1, tabs=1)
+
+    # detect reader format and add class_name to params
+    reader = _detect_hydro_file_format(reader_params, var_info, dim_info)
+    info = reader.info
+
+    # discard problematic variables given by user
+    for file_var in reader.params['drop_variables']:
+        if file_var in reader.info['variables']:
+            del var_info[file_var]
         else:
-            si.msg_logger.msg(f'Cannot drop file variable {file_var}, not in file', warning=True, caller = reader)
+            ml.msg(f'Cannot drop file variable {file_var}, not in files', warning=True, caller=reader)
+
+    # put required hindcast info into reader info
+    _add_file_var_dim_info_to_reader_info(reader, file_info, var_info, dim_info)
+
+    # assemble dataset share reader info with it
+    reader.dataset = OceanTrackerDataSet(reader.info)
+
+    reader.add_hindcast_info()  # any tweaks for specific reader
+
+    _make_variable_time_step_to_fileID_map(reader, file_info)
+
+    _catalog_fields(reader) # work out if mapped fields are  time varying , 2D, 3D etc
+
 
     if reader.development:
-        si.msg_logger.msg(f'Class "{reader.__class__.__name__}" under development, it may not work in all cases',
+        ml.msg(f'Class "{reader.__class__.__name__}" under development, it may not work in all cases',
                            hint=f' contact developer with any unexpected issues', warning=True)
 
-    # sort out which velocity variable to use
-    # ie.  water_velocity field if present, otherwise try depth average velocity if present
-    fvm = reader.params['field_variable_map']
-    file_vars = dataset.info['variables']
-
-    if fvm['water_velocity'][0] not in file_vars and fvm['water_velocity_depth_averaged'] is not None:
-        fvm['water_velocity'] = fvm['water_velocity_depth_averaged']  # map to  depth average
-
-    if  fvm['water_velocity'][0] not in file_vars: # no velocity found
-        si.msg_logger.msg(f'No velocity variable  in files, could not find  {str(fvm["water_velocity"][0])}. nor  depth average vel. {str(fvm["water_velocity_depth_averaged"])}',
-                          hint=f'file variables ={str(list(file_vars))}', fatal_error=True)
 
     # sort files into time order and add info to reader builder on if 3D hindcast and mapped field
     # uses times in files containing the velocity variable
-    _time_sort_files(reader)
+    _time_sort_files(reader,file_info)
 
+    _determine_vertical_grid_regridding(reader)
 
-    _make_variable_time_step_to_fileID_map(reader)
-
-    info = reader.info
-    info.update(reader.dataset.info) # make data set and reader info the same
-
-    # additional info on is D, vert grid type, node dim etc needed to size field buffers etc
-    _standard_needed_info(reader) # common to all readers
-
-    reader.add_hindcast_info() # any tweaks for specific reader
-
-
-    # todo check all required fields are set
-    if info['vert_grid_type'] is not None and info['vert_grid_type'] not in si.vertical_grid_types.possible_values():
-        si.msg_logger.msg(f'Coding error, dont recognise vert_grid_type grid type, got {info["vert_grid_type"]}, must be one of [None , "Slayer_or_LSC","Zlayer","Sigma"]',
-                hint=f'check reader codes  get_hindcast_info() ', error=True)
-
-    _catalog_fields(reader)
-
-    # set working vertical grid type,if remapping to sigma grids
-    vgt = si.vertical_grid_types
-
-    info['vert_grid_type_in_files'] = copy(info['vert_grid_type'])
-
-    if info['vert_grid_type'] in [vgt.Slayer, vgt.LSC] and reader_params['regrid_z_to_sigma_levels']:
-        info['vert_grid_type'] = vgt.Sigma
-        reader_params['regrid_z_to_sigma_levels'] = True
-
-    elif info['vert_grid_type'] in [vgt.Slayer, vgt.LSC]  and not reader_params['regrid_z_to_sigma_levels']:
-        reader_params['regrid_z_to_sigma_levels'] = False
-
-    elif info['vert_grid_type'] in [vgt.Sigma, vgt.Zfixed]:
-        reader_params['regrid_z_to_sigma_levels'] = False
-
-    elif info['is3D']:
-        si.msg_logger.msg(f'Unknown grid vertical type "{info["vert_grid_type"]}"',
-                       hint=f'must be one of {str(vgt.possible_values())}',
-                       fatal_error=True)
-
+    # sort out use of A-z profile in vertical random walk, bottom stress in friction velocity calc.
     info['has_A_Z_profile'] = 'A_Z_profile' in info['field_info']
     info['has_bottom_stress'] = 'bottom_stress' in info['field_info']
 
-    # work out in 3D run from water velocity
+    # work out if in geographic coords
     info['geographic_coords'] = reader.detect_lonlat_grid()
     info['time_buffer_size'] = si.settings.time_buffer_size
 
+    # hindcast integrity checks
+    _check_file_variables_have_same_time_and_dim_sizes(reader)
+    _check_time_consistency(reader)
 
+    ml.progress_marker('made reader from its params. and time sorted files', start_time=t0, tabs = 1)
     return reader
 
-def _standard_needed_info(reader):
-    # info need to size the field reader buffers etc
-    params= reader.params
-    info = reader.info
-    ds_info = reader.dataset.info
-    file_vars = ds_info['variables']
-    dm = params['dimension_map']
-    fvm = params['field_variable_map']
-    gm = params['grid_variable_map']
-
-
-    # set default z dim info to that for 2D, add_hindcast_info changes them for  3D
-    info['num_z_interfaces'] = 1
-    info['vert_grid_type'] = None
-
-
-def _detect_hydro_file_format(reader_params, dataset):
+def _detect_hydro_file_format(reader_params, var_info, dim_info):
     # detect hindcast format and add reader class_name to params if missing
     # return reader class_name if given
     #todo show which tests passed for each reader
@@ -128,14 +121,15 @@ def _detect_hydro_file_format(reader_params, dataset):
         # look for reader amongst known readers
         readers_to_check = definitions.known_readers
 
-    ds_info = dataset.info
     readers=[]
     is_format = []
     for name, class_name in readers_to_check.items():
         # first check if essential variables are in the file
         p = deepcopy(reader_params)
         p['class_name'] = class_name
-        r, isf =  _import_reader(p, dataset,check_keys=False)
+        # candidates are given all the user's reader params, including those specific
+        # to another reader, eg hgrid_file_name, so their keys are not checked here
+        r, isf =  _import_reader(p, var_info, dim_info, check_keys=False)
 
         # break if all testes passed as found reader
         readers.append(r)
@@ -143,9 +137,10 @@ def _detect_hydro_file_format(reader_params, dataset):
         if isf:  break
 
     if any(is_format):
-        # make and merge defaults for found reader by reimporting
+        # make and merge defaults for found reader by reimporting,
+        # this time checking the user's param keys against the found reader
         reader_params['class_name'] = class_name
-        reader,isf = _import_reader(reader_params, dataset,check_keys=True)
+        reader,isf = _import_reader(reader_params, var_info, dim_info, check_keys=True)
     else:
         # a misspelled reader param, eg field_variable_map, can be why detection failed,
         # so first report top level params not known to any of the tried readers
@@ -168,128 +163,157 @@ def _detect_hydro_file_format(reader_params, dataset):
 
         ml.msg (f'Could not set up reader, as could not detect file format  as not all expected variables are present, may be an unknown format , or unexpected differences in variable names',
                  )
-        ml.msg(f'Found variables {list(ds_info["variables"].keys())}', tabs=3)
-        ml.msg(f'Found dimensions {list(ds_info["dims"].keys())}',tabs=3)
+        ml.msg(f'Found variables {list(var_info.keys())}', tabs=3)
+        ml.msg(f'Found dimensions {list(dim_info.keys())}',tabs=3)
         ml.msg(f'Check file variable/dims., ' , hint='Adjust reader field/grid/dims maps to match file variables/dims',
                error = True)
 
-
-
-    # candidates were made without key checks, so check the user's reader params against the found reader
-    check_param_keys(reader_params, reader.default_params, ml, caller=reader)
-
-    ml.progress_marker(f'Detected reader class_name = "{reader.__class__.__module__}.{reader.__class__.__name__}"')
+    ml.msg(f'Detected reader class_name = "{reader.__class__.__module__}.{reader.__class__.__name__}"',tabs=1)
     return reader
 
-def _import_reader(reader_params, dataset, check_keys=True):
-    # candidate readers are given all the user's reader params, including those
-    # specific to another reader, eg hgrd_file_name, so check keys only once the reader is known
+def _import_reader(reader_params, var_info, dim_info, check_keys=True):
     reader = si.class_importer.make_class_instance_from_params('reader', reader_params, check_keys=check_keys)
-    reader.dataset = dataset
-    report = hindcast_variable_integrity_report(reader)
+    report = _do_hindcast_variables_match_format_report(reader, var_info, dim_info)
 
     # ensure vel params are correct
     if report['is_format'] and 'water_velocity' in reader.params['field_variable_map']:
-        vel_vars, reader.info['is3D'] =  reader.detect_vel_var_and_if_3D(dataset)
+        vel_vars, reader.info['is3D'] =  _detect_vel_var_and_if_3D(reader, var_info, dim_info)
         if vel_vars is not None:
             reader_params['field_variable_map']['water_velocity'] = vel_vars
     reader.info['hindcast_integrity_report'] = report
     return reader,report['is_format']
 
-def _time_sort_files(reader):
+
+def _time_sort_files(reader, file_info):
     # sort variable fileIDs by time, now all files are read
-    ds_info= reader.dataset.info
-
-    ds_info['time_var'] = reader.params['grid_variable_map']['time']
-
-    time_var = ds_info['time_var']
-    time_var_info = ds_info['variables'][ time_var]
-    ds_info['time_dim'] = list(time_var_info['dims'].keys())[0]
-
+    info = reader.info
+    time_var =  info['time_var']
     # add times to each files info
-    # first read start times of all files
-    fi = ds_info['files']  # file names etc
-    for ID, f in enumerate(ds_info['files']):
-        ds = reader.dataset._open_file(f['name'])
-        f['has_time'] =  ds_info['time_var'] in ds.variables
-        if f['has_time']:
-            time = ds[time_var].compute()
-            time = np.round(reader.decode_time(time),3) # round to milli seconds
+
+    # first get start times of all files from pre-read time variables and convert to 1970 time
+    for ID, f in enumerate(file_info):
+
+        if f['time'] is not None:
+            time = f['time']
+            time = np.round(reader.decode_time(time),3) # round unversal time to milli seconds
             f['start_time'] = float(time[0])
             f['end_time'] = float(time[-1])
             f['time_steps'] = time.size
             f['ID'] = ID
-            f['time'] = time
-            f['time_attrs'] = ds[time_var].attrs
+            f['time'] = time # save  universal time
+            f['time_attrs'] = f['variables'][time_var]['attrs']
             f['start_date'] = time_util.seconds_to_isostr( f['start_time'])
             f['end_date'] = time_util.seconds_to_isostr(f['end_time'])
 
     # sort variable fileIDs into time order
-    for v_name, item in ds_info['variables'].items():
-        item['time_varying'] = ds_info['time_dim'] in item['dims']
-        if  item['time_varying']:
-            item['fileIDs'] = np.asarray(item['fileIDs'])
-            start_times = np.asarray([fi[x]['start_time'] for x in item['fileIDs']])
+    for name, var in info['variables'].items():
+        var['time_varying'] = info['time_dim'] in var['dims']
+        if  var['time_varying']:
+            start_times = np.asarray([file_info[ID]['start_time'] for ID in var['fileIDs']])
             file_order = np.argsort(start_times)
-            item['fileIDs'] = item['fileIDs'][file_order]
+            var['fileIDs'] = [var['fileIDs'][o] for o in file_order]
         else:
-            item['fileIDs'] = item['fileIDs'][0]  # todo keep as list??
+            var['fileIDs'] = var['fileIDs'][0]  # todo keep as list??
 
-
-
-    #  build a time for every variables
-    #  note time may appear in many files if variables are split between file, eg schsim v5 than once in each file
-    # so must do this for all variables to ensure all files are covered, with some unnecessary repeats when more than one variable in same file
-    #   time is not done as done a below as a "coordinate"
-    vel_var0 = reader.params['field_variable_map']['water_velocity'][0]
-    for var_name, item in ds_info['variables'].items():
-        if not item['time_varying']: continue
-        if var_name == time_var : continue
-        # only look at time varying variables, which are not time
-        item['time'] = np.concatenate([fi[fID]['time'] for fID in item['fileIDs']])
 
     # set each file's first/last hindcast time step only from variables spanning the whole hindcast,
     # variables only in some of the files, eg. extra outputs added part way through a run,
     # would otherwise give file time steps counted from the first file they are in
-    n_steps = ds_info['variables'][vel_var0]['time'].size
+    #n_steps = info['variables'][vel_var0]['time'].size
     partial_vars = []
-    for var_name, item in ds_info['variables'].items():
-        if not item['time_varying'] or var_name == time_var: continue
-        if item['time'].size != n_steps:
-            partial_vars.append(var_name)
-            continue
+    for name, var in info['variables'].items():
+        if not var['time_varying'] or name == time_var: continue
+        #if var['time'].size != n_steps:
+        #    partial_vars.append(name)
+        #    continue
         n0 = 0
-        for fID in item['fileIDs']:
-            fi[fID]['first_time_step_in_file'] = n0
-            fi[fID]['last_time_step_in_file'] = n0 + fi[fID]['time_steps'] - 1
-            n0 += fi[fID]['time_steps']
+        for fID in var['fileIDs']:
+            file_info[fID]['first_time_step_in_file'] = n0
+            file_info[fID]['last_time_step_in_file'] = n0 + file_info[fID]['time_steps'] - 1
+            n0 += file_info[fID]['time_steps']
 
     if len(partial_vars) > 0:
         si.msg_logger.msg(f'Hindcast variables only in some files, these can not be used as fields: {partial_vars}',
                           hint='variables are missing from some hindcast files, eg. outputs switched on part way through the hydro-model run', note=True)
 
+    # assemble global time coord from files with warter velocity
+    u_vel_var = reader.params['field_variable_map']['water_velocity'][0] # only look at first vel. component
+    time_coord = np.zeros((0,),dtype=np.float64)
+    for ID in info['variables'][u_vel_var]['fileIDs']:
+        time_coord = np.append(time_coord, file_info[ID]['time'])
 
-    # if variables in different files, eg schism v5, time may be in many files,
-    #  only use file IDs for the ones for the first water velocity variable, which must always be in hindcasts
-    vel_var0= reader.params['field_variable_map']['water_velocity'][0]
-    time =  ds_info['variables'][vel_var0]['time']
-    ds_info['time_coord'] = time
+    # remove time variable, as for formats with variables in different files,
+    # as time may be every file, so too many in fileIDs mapped
+    del info['variables'][time_var]
 
-    if time.size < 2:
-        si.msg_logger.msg('Velocity variable in hydro files has less than 2 time steps', hint = 'need at least 2 steps for particle tracking', fatal_error=True)
+    if time_coord.size < 2:
+        si.msg_logger.msg('Hindcast has less than 2 time steps', hint = 'need at least 2 steps for particle tracking', fatal_error=True)
 
    # hindcast start and ends times from time_coord
-    ds_info['start_time'] = time[0]
-    ds_info['end_time'] = time[-1]
-    ds_info['duration'] = time[-1] - time[0]
-    ds_info['total_time_steps'] =  time.size
-    ds_info['time_step'] = np.median(np.diff(time)) # tim syep but try to aviod glitched is hindcast times due to missing files
+    info['time_coord'] = time_coord
+    info['start_time'] = time_coord[0]
+    info['end_time'] = time_coord[-1]
+    info['duration'] = time_coord[-1] - time_coord[0]
+    info['total_time_steps'] =  time_coord.size
 
-    ds_info['start_date'] = time_util.seconds_to_isostr(ds_info['start_time'])
-    ds_info['end_date'] = time_util.seconds_to_isostr(ds_info['end_time'])
-    ds_info['dates'] = time_util.seconds_to_isostr( time)
-
+    info['time_step'] = np.median(np.diff(time_coord)) # todo should this be mode?
+    info['start_date'] = time_util.seconds_to_isostr(info['start_time'])
+    info['end_date'] = time_util.seconds_to_isostr(info['end_time'])
     pass
+
+def _make_variable_time_step_to_fileID_map(reader, file_info):
+    info= reader.info
+    # make time step to fileID map and file offset map for every time step, accounting for each variable's file order
+
+    for name, var in info['variables'].items():
+        if not var['time_varying']: continue
+
+        time_step_fileID_map = np.zeros((0,),dtype=np.int32)
+        time_step_file_offset_map = np.zeros((0,), dtype=np.int32)
+
+        for fileID in  var['fileIDs']: #IDs have aleady been time sorted
+            fi = file_info[fileID]
+            n_time_steps = fi['time'].size # time steps in this file
+            time_step_fileID_map =  np.append(time_step_fileID_map,fi['ID']*np.ones(( n_time_steps ,), dtype=np.int32))
+            time_step_file_offset_map = np.append(time_step_file_offset_map,  np.arange(n_time_steps, dtype=np.int32))
+
+        var['time_step_to_fileID_map'] = time_step_fileID_map
+        var['time_step_to_file_offset_map'] = time_step_file_offset_map
+    pass
+
+def _determine_vertical_grid_regridding(reader):
+    #sort out if regridding vertical grid
+    info = reader.info
+    params= reader.params
+
+    # set default z dim info to that for 2D, add_hindcast_info changes them for  3D
+
+    if not info['is3D']:
+        info['num_z_interfaces'] = 1
+        info['vert_grid_type'] = None
+        info['vert_grid_type_in_files'] = None
+        params['regrid_z_to_sigma_levels'] = False
+        return
+
+    # set working vertical grid type,if remapping to sigma grids
+    vgt = si.vertical_grid_types
+
+    info['vert_grid_type_in_files'] = copy(info['vert_grid_type'])
+
+    if info['vert_grid_type'] in [vgt.Slayer, vgt.LSC] and params['regrid_z_to_sigma_levels']:
+        info['vert_grid_type'] = vgt.Sigma
+        params['regrid_z_to_sigma_levels'] = True
+
+    elif info['vert_grid_type'] in [vgt.Slayer, vgt.LSC] and not params['regrid_z_to_sigma_levels']:
+        params['regrid_z_to_sigma_levels'] = False
+
+    elif info['vert_grid_type'] in [vgt.Sigma, vgt.Zfixed]:
+        params['regrid_z_to_sigma_levels'] = False
+    else:
+        si.msg_logger.msg(f'Unknown grid vertical type "{info["vert_grid_type"]}"',
+                          hint=f'must be one of {str(vgt.possible_values())}',
+                          fatal_error=True)
+
 
 def _catalog_fields(reader):
     # categorise field variables
@@ -301,19 +325,9 @@ def _catalog_fields(reader):
 
     # loop over mapped variables and loaded variables
     mapped_fields = params['field_variable_map']
-    for name in list(set(params['load_fields'] + list(mapped_fields.keys()))):
-        # if named var not in map, try to use is name as a map,
-        # ie load named field is a file varaiable name
-        if name not in mapped_fields:
-            mapped_fields[name] = name
-            if name not in info['variables']:
-                si.msg_logger.msg(
-                    f' No  field_variable_map to load variable named "{name}" and no variable in file matching this name, so can not load this field',
-                    hint=f'Add a map for this variable readers "field_variable_map"  param or check spelling loaded variable name matches a file variable, current map is {str(mapped_fields)}',
-                    fatal_error=True)
+    for name in  params['field_variable_map']:
 
         # decompose variable list
-
         var_list = mapped_fields[name]
         if var_list is None: continue # no default
         if type(var_list) != list: var_list = [var_list]  # ensure it is a list
@@ -322,7 +336,8 @@ def _catalog_fields(reader):
         # use first variable to get basic info
         v1 = var_list[0]
 
-        if v1 not in file_vars: continue
+        if v1 not in file_vars:
+            continue
 
         field_params = dict(time_varying=file_vars[v1]['time_varying'],
                             is3D=any(x in params['all_z_dims'] for x in file_vars[v1]['dims']),  )
@@ -332,7 +347,7 @@ def _catalog_fields(reader):
 
         dm = params['dimension_map']
         for n_var, v in enumerate(var_list):
-            if v not in file_vars: continue  # listed var not in file, eg vecotion variable has npo vertical velocity
+            if v not in file_vars: continue  # listed var not in file, eg vector variable has no vertical velocity
 
             if dm['vector2D'] is not None and dm['vector2D'] in file_vars[v]['dims']:
                 n_comp = 2
@@ -363,50 +378,15 @@ def _catalog_fields(reader):
     info['field_info'] = reader_field_vars_map
 
 
-def _check_input_dir(reader_params):
-    ml = si.msg_logger
-
-    # check params and folders exists
-    if 'input_dir' not in reader_params or 'file_mask' not in reader_params:
-        ml.msg('Reader class requires settings, "input_dir" and "file_mask" to read the hindcast',
-               fatal_error=True)
-    # check input dir exists
-    if not path.isdir(reader_params['input_dir']):
-        ml.msg(f'Could not find input dir "{reader_params["input_dir"]}"',
-               hint='Check reader parameter "input_dir"', fatal_error=True)
-
-    # file mask is optional
-    if 'file_mask' not in reader_params: reader_params['file_mask'] = None
-
-
-def _make_variable_time_step_to_fileID_map(reader):
-
-    # make time step to fileID map and file offset map for every time step, accounting for each variable's file order
-    info = reader.dataset.info
-    for v_name, item in info['variables'].items():
-        if not item['time_varying']: continue
-
-        time_step_fileID_map = np.zeros((0,),dtype=np.int32)
-        time_step_file_offset_map = np.zeros((0,), dtype=np.int32)
-
-        for fileID in  item['fileIDs']: #IDs have aleady been time sorted
-            fi = info['files'][fileID]
-            time_step_fileID_map =  np.append(time_step_fileID_map,fi['ID']*np.ones(( fi['time_steps'] ,), dtype=np.int32))
-            time_step_file_offset_map = np.append(time_step_file_offset_map,  np.arange(fi['time_steps'], dtype=np.int32))
-            pass
-
-        item['time_step_to_fileID_map'] = time_step_fileID_map
-        item['time_step_to_file_offset_map'] = time_step_file_offset_map
-        pass
-    pass
-
-def hindcast_variable_integrity_report(reader):
+def _do_hindcast_variables_match_format_report(reader, var_info, dim_info):
     # use readers map checker to find which ones are in the file
-    ds = reader.dataset
-    file_vars = ds.info['variables']
+
+    file_vars = list(var_info.keys())
+    dims= list(dim_info.keys())
     params= reader.params
     ml = si.msg_logger
 
+    #todo simplify, below is essentially a merge with alternatives if present, do as a reader merge??
     report=dict(is_format=False, class_name = reader.params['class_name'],)
     for map_type in ['grid_variable_map','field_variable_map','dimension_map']:
         if map_type not in report: report[map_type] = dict( in_file = dict(),alternatives = dict())
@@ -415,31 +395,29 @@ def hindcast_variable_integrity_report(reader):
 
         for key, val in dp.items():
             if key.startswith('control_key'): continue
-            file_names = ds.info['dims'] if map_type == 'dimension_map' else file_vars
+            file_var_names = dims if map_type == 'dimension_map' else file_vars
 
-            if not isinstance(val,(ParameterMapAlternativesChecker,ParameterListMapAlternativesChecker)) :
+            if not isinstance(val, (ReaderMapAlternativesChecker, ReaderListMapAlternativesChecker)) :
                 # legacy variable maps with PCC and PLC, check if variable/param value  (or first if list of variables) in the file
                 if map_type =='dimension_map' and type(p[key]) != list:
-                    report[map_type]['in_file'][key] = p[key] in file_names
+                    report[map_type]['in_file'][key] = p[key] in file_var_names
                 elif type(val) == ParamValueChecker:
-                    report[map_type]['in_file'][key]= p[key] in file_names
+                    report[map_type]['in_file'][key]= p[key] in file_var_names
                 elif type(val) == ParameterListChecker:
-                    report[map_type]['in_file'][key] = (p[key][0] in file_names) if len(p[key]) >0 else False
+                    report[map_type]['in_file'][key] = (p[key][0] in file_var_names) if len(p[key]) >0 else False
                 continue
             # new alternatives mappings
             if p[key] is None: # no user value given
                 # choose from alternatives
-                available = ds.info['dims'] if map_type == 'dimension_map' else ds.info['variables']
+                available = dims if map_type == 'dimension_map' else file_vars
                 p[key] = dp[key].choose_alternative(available) # already have a default or user given value  for var
 
-            if type(val) == ParameterMapAlternativesChecker:
-                report[map_type]['in_file'][key] = p[key] in file_names
-            elif type(val) == ParameterListMapAlternativesChecker:
-                report[map_type]['in_file'][key] = (p[key][0] in file_names) if len(p[key]) > 0 else False
+            if type(val) == ReaderMapAlternativesChecker:
+                report[map_type]['in_file'][key] = p[key] in file_var_names
+            elif type(val) == ReaderListMapAlternativesChecker:
+                report[map_type]['in_file'][key] = (p[key][0] in file_var_names) if len(p[key]) > 0 else False
 
-            report[map_type]['alternatives'][key] = dp[key].alternatives
-
-    # check ir required variables present
+    # check if required variables present
     req = dict()
     req['fields'] =   {key: report['field_variable_map']['in_file'][key] for key in params['required_feilds']}
     req['fields']['water_velocity'] =  (report['field_variable_map']['in_file']['water_velocity']
@@ -450,16 +428,63 @@ def hindcast_variable_integrity_report(reader):
     report['required'] = req
     return report
 
+def _add_file_var_dim_info_to_reader_info(reader, file_info, var_info, dim_info):
+        # construct catalog
+        info = reader.info
+        info['file_info'] = file_info
+        info['variables'] = var_info
+        info['dims'] = dim_info
+        info['time_var'] = reader.params['grid_variable_map']['time']
+
+        # check if time dim is in each variable
+        info['time_dim'] = list(var_info[info['time_var']]['dims'])[0]
+        for name, var in var_info.items():
+            var['time_varying'] =  info['time_dim']  in var['dims']
+
+        # add full list of attributes
+        info['file_attrs'] =dict()
+        for f in file_info:
+            info['file_attrs'].update(f['attrs'])
+
+
+def _check_file_variables_have_same_time_and_dim_sizes(reader):
+    # check if all variables have same number of time steps
+    info =reader.info
+    ml = si.msg_logger
+
+    # check all variables have same number of time steps
+    var_time_steps = {name: var['time_step_to_fileID_map'].size for name, var in  info['variables'].items() if 'time_step_to_fileID_map' in var}
+    result = stats.mode([n for name,n in var_time_steps.items()])
+    if result.count > 1:
+        bad_vars= { name: n for name,n in var_time_steps.items() if n != result.mode}
+        if len(bad_vars)>0:
+            ml.msg("Hindcast errors, some variables have different number of time steps from the most common number ",
+                   hint=f"Hindcast may be missing some files containing variables and time steps are:\n{str(bad_vars)} \n use reader param. drop_variables to ignore these?",
+                   error=True)
+
+    # check dims sizes the same in all files
+    for name, dim in  info['dims'].items():
+        if name == info['time_dim']: continue # files may differ in number of time steps
+        sizes= np.asarray([ fi['dims'][name] if name in fi['dims'] else  0 for fi in info['file_info']])
+        result = stats.mode(sizes[sizes>0])
+        if result.count > 1:
+            bad_files = np.logical_and(sizes != result.mode, sizes > 0)
+            if np.any(bad_files):
+                fn = [ f['name'] for n, f in enumerate(info['file_info']) if bad_files[n]]
+                ml.msg(f'Some files have different dimension sizes for dim. "{name}", expected size {int(result.mode)} \n bad files? {str(fn)}',
+                    hint=f"Downloaded data with different settings? repeat download with consistent settings?",
+                    error=True)
+
 def _check_time_consistency(reader):
     # check all variables have same time_step_to_fileID_map, and save one version of it
     #todo do not currently used, reactivate?
     info= reader.info
     ml = si.msg_logger
 
-    dt = np.abs( np.diff(reader.info['time_coord']))
+    dt = np.diff(info['time_coord'])
 
     # look for repeated time steps, eg, from  data servive which repeats last step in next file as first in next file
-    sel = dt < 0.1 * reader.info['time_step']
+    sel = dt < 0.1 * info['time_step']
     if False and  np.any(sel):
         for name, v in  info['variables'].items():
 
@@ -472,26 +497,48 @@ def _check_time_consistency(reader):
         sel = np.flatnonzero(sel)
         t1 = reader.info['time_coord'][sel]
         t2 = reader.info['time_coord'][sel + 1]
-        si.msg_logger.msg(f'Hindcasts has repeated time steps, space as les tha .8*time_step, ignoring repeats,  eg. at {time_util.seconds_to_isostr(t1[0])}',
+        si.msg_logger.msg(f'Hindcasts has repeated time steps, space as les tha .1*time_step, ignoring repeats,  eg. at {time_util.seconds_to_isostr(t1[0])}',
                           hint=' see hindcast_info.json for list of repeats. Used a hindcast download service?,\n it may repeat last time step in file as first tim step in next file  ',
                           warning = True)
 
         reader.info['time_step_repeats'] = [[time_util.seconds_to_isostr(a), time_util.seconds_to_isostr(b)] for a, b in zip(t1, t2)]
 
-    sel = np.flatnonzero( dt > 3 * reader.info['time_step'])
+    sel = np.flatnonzero( dt > 4 * info['time_step'])
     if np.any(sel):
+        # show where errors are
         t1 = reader.info['time_coord'][sel]
         t2 = reader.info['time_coord'][sel+1]
+        s = ''
+        for d1, d2 in [[time_util.seconds_to_isostr(a), time_util.seconds_to_isostr(b)] for a, b in zip(t1, t2)]:
+            s += f'\t\t Gap from: {d1}  to {d2},\n'
 
-        si.msg_logger.msg('Some hindcast time steps are longer than 3 average time steps',fatal_error=True,
-                        hint = f'Hindcast may be missing files or othe time error, eg at {time_util. seconds_to_isostr(t1[0])} to {time_util. seconds_to_isostr(t2[0])}, see hindcast_info.json for full list of dates', warning=True)
+        si.msg_logger.msg('Some hindcast time steps are longer than 4 average time steps',fatal_error=True,
+           hint = f'Hindcast may be missing files or other time error, see hindcast_info.json for full list of dates\n'+s,
+                          continue_after_error=True)
 
-        for d1,d2  in [ [time_util. seconds_to_isostr(a),time_util. seconds_to_isostr(b) ] for a,b in zip(t1,t2) ]:
-            si.msg_logger.msg(f'Gap from {d1}  to {d2}' , error=True, tabs=2)
-
-        si.msg_logger.msg('Hindcast must have all time steps', fatal_error=True,
-                            hint=f'Find missing files, check al time steps are in all files, covering above time gaps')
-
-
-
+        si.msg_logger.msg('Hindcast must have all time steps, or set reader param "ignore_time_gaps=True"',
+                            fatal_error=True,
+                            continue_after_error=reader.params['ignore_time_gaps'])
+        pass
     return
+
+def _detect_vel_var_and_if_3D(reader, var_info, dim_info):
+    # work out if hindcast id 3D by checking if vel is 3D and assign water_velovity vars
+
+    params= reader.params
+    fvm = params['field_variable_map']
+    gvm = params['grid_variable_map']
+    dm = params['dimension_map']
+
+    if fvm['water_velocity'][0] in var_info:
+        vel_vars = fvm['water_velocity']
+    elif fvm['water_velocity_depth_averaged'][0] in var_info:
+        vel_vars =fvm['water_velocity_depth_averaged']
+    else:
+        vel_vars=None
+    # see if vel has any z dimensions
+    if vel_vars is not None:
+        is3D = any([d in var_info[vel_vars[0]]['dims'] for d in params['all_z_dims']])
+    else:
+        is3D= False
+    return vel_vars, is3D
