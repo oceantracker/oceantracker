@@ -36,7 +36,7 @@ def coord_trans_geographic_manual_broadcast(x, y, trans, index ):
         temp += x[n,2]
         y[n] = temp
 
-N= 10**7
+N= 10**6
 dt =np.float64
 
 reps=100
