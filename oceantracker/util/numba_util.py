@@ -37,6 +37,9 @@ def njitOTparallel(func):
 
     return num_func
 
+# a function o tweak thread number thought code
+def set_num_threads(n_threads):
+    numba.set_num_threads(n_threads)
 
 def tweak_njit_decorator_kwargs_to_user_settings(settings):
     # tweak numbas njit decorators kwargs to reflect users settings
@@ -63,20 +66,20 @@ def config_numba_environment_and_random_seed(settings, msg_logger, caller = None
     max_threads = max_threads if settings['processors'] is None else settings['processors']
     settings['processors'] = max_threads
     numba.config.NUMBA_DEFAULT_NUM_THREADS = max_threads
-    numba.set_num_threads(max_threads)
-    numba.config.NUMBA_NUM_THREADS
+    set_num_threads(max_threads)
 
     msg_logger.hori_line()
     msg_logger.msg(f'Numba setup: applied settings, max threads = {max_threads}, physical cores = {physical_cores}',
                     caller = caller ,
                     hint=f" cache code = { settings['NUMBA_cache_code']}")
-    msg_logger.hori_line()
 
+    msg_logger.hori_line()
     if settings['use_random_seed']:
             np.random.seed(0)  # set numpy
             set_seed(0) # set numba seed which is different from numpys
             msg_logger.msg('Using numpy.random.seed(0),seed_numba_random(0) makes results reproducible (only use for testing developments give the same results!)',
              caller=caller,warning=True)
+
 
 @njitOT
 def set_seed(value):
