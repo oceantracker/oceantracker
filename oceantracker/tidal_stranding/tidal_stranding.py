@@ -1,6 +1,5 @@
 from oceantracker.tidal_stranding._base_tidal_stranding import _BaseTidalStranding
-from oceantracker.util.numba_util import njitOT, njitOTparallel
-import numba as nb
+from oceantracker.util.numba_util import njitOT, njitOTparallel, prange
 
 from oceantracker.shared_info import shared_info as si
 
@@ -36,7 +35,7 @@ class TidalStranding(_BaseTidalStranding):
 def tidal_stranding_from_dry_cell_index(dry_cell_index, n_cell, active, status):
     # look at all particles in buffer to check total water depth < water_depth_min
     #  use  0-255 dry cell index updated at each interpolation update
-    for nn in nb.prange(active.size):
+    for nn in prange(active.size):
         n = active[nn]
         if status[n] >= status_stationary:
 

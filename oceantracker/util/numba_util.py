@@ -1,35 +1,21 @@
 import numpy as np
 from os import environ
+import sys
 
-
-import numba as nb
-from numba import prange
-# give direct access to some numba stuff.
+import numba 
 from time import perf_counter
 
+prange = numba.prange # shortcut for other code to use
+
+# dict of pointer to all njitOT and njitOTparallel decorated functions
+# used to record info about and tweak keyward arfs of njit  after decorator is used, eg cache
 numba_func_info={}
-
-# Numba compile options are fixed once a module holding a jit function is imported
-# which in some pipelines may be before a run sets the environment variables in 
-# setup_util.config_numba_environment_and_random_seed. 
-environ.setdefault('OCEANTRACKER_NUMBA_CACHING', '0')        # NUMBA_cache_code default False
-environ.setdefault('NUMBA_FASTMATH', '0')                    # NUMBA_fastmath default False
-environ.setdefault('OCEANTRACKER_USE_PARALLEL_THREADS', '1') # processors defaults to > 1 core
-
-compile_options = dict(
-    cache=environ['OCEANTRACKER_NUMBA_CACHING'] == '1',
-    fastmath=environ['NUMBA_FASTMATH'] == '1',
-    parallel=environ['OCEANTRACKER_USE_PARALLEL_THREADS'] == '1',
-)
 
 def njitOT(func):
     # add ability to inspect the functions after compilation at end for SIMD code
     #num_func = njit(func, *args)
 
-    num_func = nb.njit(func,
-                       cache=compile_options['cache'],
-                       fastmath=compile_options['fastmath'],
-                       )
+    num_func = numba.njit(func,)
 
     if hasattr(func,'__name__'):
         # record numba version of the function
@@ -37,19 +23,12 @@ def njitOT(func):
         numba_func_info[key] = num_func
 
     return num_func
-
-
 
 def njitOTparallel(func):
     # add ability to inspect the functions after compilation at end for SIMD code
     #num_func = njit(func, *args)
 
-    num_func = nb.njit(func,
-                       cache=compile_options['cache'],
-                       parallel=compile_options['parallel'],
-                       fastmath=compile_options['fastmath'],
-                       nogil=True,
-                       )
+    num_func = numba.njit(parallel=True, nogil=True)(func)
 
     if hasattr(func,'__name__'):
         # record numba version of the function
@@ -58,7 +37,53 @@ def njitOTparallel(func):
 
     return num_func
 
-@nb.njit
+
+def tweak_njit_decorator_kwargs_to_user_settings(settings):
+    # tweak numbas njit decorators kwargs to reflect users settings
+    # after the njit decorator has been applied when they were imported
+    for key, f in numba_func_info.items():
+        if len(f.signatures)  > 0: continue # code already complied if it has signature
+
+        if settings.NUMBA_cache_code: f.enable_caching()
+
+def config_numba_environment_and_random_seed(settings, msg_logger, caller = None):
+    # set numba environment after numba has been imported
+
+    numba.config.FUNCTION_CACHE_SIZE = settings['NUMBA_function_cache_size']
+
+    if settings['debug']:
+        numba.config.DEVELOPER_MODE = 1
+        numba.config.BOUNDSCHECK  = 1
+        numba.config.FULL_TRACEBACKS = 1
+
+    # maxium threads used
+    from psutil import cpu_count
+    physical_cores=cpu_count( logical=False)
+    max_threads = max(physical_cores, 1)
+    max_threads = max_threads if settings['processors'] is None else settings['processors']
+    settings['processors'] = max_threads
+    numba.config.NUMBA_DEFAULT_NUM_THREADS = max_threads
+    numba.set_num_threads(max_threads)
+    numba.config.NUMBA_NUM_THREADS
+
+    msg_logger.hori_line()
+    msg_logger.msg(f'Numba setup: applied settings, max threads = {max_threads}, physical cores = {physical_cores}',
+                    caller = caller ,
+                    hint=f" cache code = { settings['NUMBA_cache_code']}")
+    msg_logger.hori_line()
+
+    if settings['use_random_seed']:
+            np.random.seed(0)  # set numpy
+            set_seed(0) # set numba seed which is different from numpys
+            msg_logger.msg('Using numpy.random.seed(0),seed_numba_random(0) makes results reproducible (only use for testing developments give the same results!)',
+             caller=caller,warning=True)
+
+@njitOT
+def set_seed(value):
+    np.random.seed(value)
+
+
+@njitOT
 def find_last_less_than(x, x_val):
     # find first value just less than x_val in 1D array x
     n = 0
@@ -69,7 +94,7 @@ def find_last_less_than(x, x_val):
 
 
 def get_numba_func_info():
-    d = dict( config={key: val for key, val in nb.config.__dict__.items()
+    d = dict( config={key: val for key, val in numba.config.__dict__.items()
                    if not key.startswith('_') and type(val) in [None, int, str, float] },
              modules={}     )
     from numba.misc.numba_sysinfo import get_sysinfo
@@ -103,6 +128,10 @@ def count_simd_intructions(func, sig=0,keep_zeros=False):
     if not hasattr(func,'inspect_asm'):
         print(func.__name__, 'Nested fuction no separate code')
         return simd_instruct
+
+    # can only check  functions complied during this run, not cached ones
+    if any([n > 0  for n in func.stats.cache_hits.values()]):
+        return None,None
 
     code = func.inspect_asm(func.signatures[sig])
 

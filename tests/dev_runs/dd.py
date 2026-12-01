@@ -4,7 +4,6 @@ from os import path
 
 import shutil
 import numpy as np
-from numba.core.types import Object
 
 from oceantracker import definitions
 

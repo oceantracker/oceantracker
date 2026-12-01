@@ -61,7 +61,6 @@ def get_params(args):
          'max_run_duration': 1 *24*3600,  # 1 days
          'processors': 30,
          'use_A_Z_profile': True,
-         #'NUMBA_fastmath' : True,
          #'NUMBA_cache_code' : True,
          'reader': {'input_dir': input_dir,
                     'file_mask': file_mask,

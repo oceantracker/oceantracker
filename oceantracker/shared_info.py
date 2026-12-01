@@ -50,8 +50,7 @@ class _DefaultSettings(definitions._AttribDict):
                                     doc_str='Size of memory cache for compiled numba functions in kB' )
     NUMBA_cache_code = PVC(False, bool, expert=True,
                            doc_str='Speeds start-up by caching complied Numba code on disk in root output dir. Can ignore warning/bug from numba "UserWarning: Inspection disabled for cached code..."' )
-    NUMBA_fastmath = PVC(False, bool, expert=True,
-                           doc_str='Use NUmbas fastmath mode to speed operation with slight reduction in accuracy"')
+
     multiprocessing_case_start_delay = PVC(0., int,  obsolete=True , doc_str='No longer needed in threaded version of code, remove this parameter from settings' )
     write_tracks = PVC(True, bool, doc_str='Flag if "True" will write particle tracks to disk. For large runs and statistics done on the fly, is normally set to False to reduce output volumes' )
     user_note = PVC('No user note', str, doc_str='Any run note to store in case info file' )
@@ -101,6 +100,7 @@ class _DefaultSettings(definitions._AttribDict):
                                            doc_str='setting "regrid_z_to_uniform_sigma_levels" has moved to be a reader parameter "regrid_z_to_sigma_levels", so set when adding reader class')
     regrid_z_to_sigma_levels = PVC(True, bool, obsolete=True,
                                            doc_str='setting "regrid_z_to_sigma_levels" has moved to be a reader parameter "regrid_z_to_sigma_levels", so set when adding reader class')
+    NUMBA_fastmath = PVC(False, bool, obsolete=True,  doc_str='Use Numba fastmath option is no longer supported, remove this parameter')
 # blocks that make up parts of shared info
 class _ClassRoles(definitions._AttribDict):
     release_groups = {}

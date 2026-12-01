@@ -5,11 +5,15 @@ from os import path
 import numpy as np
 import traceback
 
+# reimports to ensure a clean run
+import importlib
+
 # import shared info, but force a fresh import to avoid contamination between runs of shared variable
 # must be done before other ot imports
-import importlib
 import oceantracker.shared_info
 importlib.reload(oceantracker.shared_info)
+
+
 # now import si from shared info for use here and same for any subsequent modules using si
 from oceantracker.shared_info import shared_info as si
 
@@ -18,15 +22,15 @@ from time import  perf_counter
 from oceantracker.util.message_logger import OTinput_error, OTfatal_error, OTunexpected_error
 from oceantracker.util import profiling_util, computer_info_util, timer_tree
 
-from oceantracker.util import time_util, output_util, save_state_util
+from oceantracker.util import time_util, output_util, save_state_util, numba_util
 
 from oceantracker.util import json_util, setup_util
 from datetime import datetime
 
 from oceantracker import definitions
 import cProfile, pstats, io
+import  sys
 
-# note do not import numba here as its environment  setting must ve done first, import done below
 class OceanTrackerParamsRunner(object):
     # this class runs a single case
     def __init__(self):
@@ -51,7 +55,7 @@ class OceanTrackerParamsRunner(object):
             with si.timer('Setup'):
                 # unpack params into working version as si.working_params
                 # and set up output directory and log file
-                self._do_setup(user_given_params)
+                self._setup_working_params_and_output_folder_etc(user_given_params)
 
                 ml.msg(f'Starting user param. runner at { time_util.iso8601_str(datetime.now())}', tabs=2)
                 ml.hori_line()
@@ -142,7 +146,7 @@ class OceanTrackerParamsRunner(object):
 
         return case_info_file
 
-    def _do_setup(self, user_given_params):
+    def _setup_working_params_and_output_folder_etc(self, user_given_params):
         #  message logger setup, build working params, output dir
 
         ml = si.msg_logger
@@ -190,12 +194,16 @@ class OceanTrackerParamsRunner(object):
 
         # setup numba before first import as its environment variable settings  have to be set before first import on Numba
         # set numba config environment variables, before any import of numba, eg by readers,
-        setup_util.config_numba_environment_and_random_seed(si.settings, ml,
-                                                            caller=self)  # must be done before any numba imports
+        numba_util.config_numba_environment_and_random_seed(si.settings, ml, caller=self)
 
         # import all package parameter classes and build short name package tree to shared info
         # must be after numba setup as it imports al classes
         si.class_importer._build_class_tree_ans_short_name_map()
+
+        # class free would apply njitOT  and njitOTparrallel to functions and static methods,
+        # which need there cache and parallel arguments tweaked to user given settings before complilation
+        numba_util.tweak_njit_decorator_kwargs_to_user_settings(si.settings)
+
         ml.set_screen_tag('setup')
         ml.hori_line()
         ml.msg(f' {definitions.package_fancy_name} {definitions.version_str()} ')

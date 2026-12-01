@@ -1,6 +1,4 @@
 from oceantracker.fields._base_field import CustomFieldBase
-import numpy as np
-from numba import njit
 from oceantracker.util.parameter_checking import ParamValueChecker as PVC
 from oceantracker.util.numba_util import njitOT
 from oceantracker.shared_info import shared_info as si

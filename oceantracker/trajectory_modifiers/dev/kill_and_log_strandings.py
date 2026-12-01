@@ -1,5 +1,4 @@
 import numpy as np
-from numba.np.arrayobj import np_arange
 
 from oceantracker.trajectory_modifiers._base_trajectory_modifers import _BaseTrajectoryModifier
 from oceantracker.util.parameter_checking import ParamValueChecker as PVC

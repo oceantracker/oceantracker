@@ -2,8 +2,8 @@
 # returns indies for which test is true in a view of int32 array
 
 import numpy as np
-from oceantracker.util.numba_util import njitOT, njitOTparallel
-import numba as nb
+from oceantracker.util.numba_util import njitOT, njitOTparallel, prange
+
 from oceantracker.shared_info import shared_info as si
 
 @njitOT

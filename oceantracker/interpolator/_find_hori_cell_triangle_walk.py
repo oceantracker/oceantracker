@@ -1,6 +1,6 @@
 from scipy.spatial import cKDTree
 import numpy as np
-import numba as nb
+
 from oceantracker.shared_info import shared_info as si
 from time import perf_counter
 from oceantracker.util.timer_tree import timed
@@ -20,7 +20,7 @@ csf = si.cell_search_status_flags
 search_ok = int(csf.ok)
 search_bad_coord = int(csf.bad_coord)
 search_failed = int(csf.failed)
-search_hit_domain_boundary = csf.hit_domain_boundary
+search_hit_domain_boundary = int(csf.hit_domain_boundary)
 search_hit_dry_cell = int(csf.hit_dry_cell)
 search_hit_open_boundary = int(csf.hit_open_boundary)
 
@@ -109,12 +109,11 @@ class FindHoriCellTriangleWalk(object):
                active):
         # Barycentric walk across triangles to find cells
 
-        thread_buffer_index = [nb.typed.List.empty_list(nb.types.int32) for n in range(nb.get_num_threads())]
         particles_walked = 0
         numb_walks = 0
 
         # loop over active particles in place
-        for nn in nb.prange(active.size):
+        for nn in prange(active.size):
             n = active[nn]
             particles_walked +=1
             bc = bc_coords[n, :]
@@ -122,7 +121,6 @@ class FindHoriCellTriangleWalk(object):
             if np.isnan(xq[n, 0]) or np.isnan(xq[n, 1]):
                 # if any is nan copy all and move on
                 cell_search_status[n] = search_bad_coord
-                thread_buffer_index[nb.get_thread_id()].append(n)
                 continue
 
             n_tri = n_cell[n]  # starting triangle
@@ -131,7 +129,6 @@ class FindHoriCellTriangleWalk(object):
 
             while n_steps < max_triangle_walk_steps:
                 # update barcentric cords of xq
-
                 n_min, n_max = triangle_interpolator_util._get_single_BC_cord_numba(xq[n, :], tri_walk_AOS[n_tri]['bc_transform'], bc)
 
                 if bc[n_min] > -bc_walk_tol and bc[n_max] < 1. + bc_walk_tol:
