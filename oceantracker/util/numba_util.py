@@ -37,7 +37,7 @@ def njitOTparallel(func):
 
     return num_func
 
-# a function o tweak thread number thought code
+# a function to tweak thread number anywhere in OT  code
 def set_num_threads(n_threads):
     numba.set_num_threads(n_threads)
 
