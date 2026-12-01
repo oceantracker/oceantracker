@@ -1,3 +1,6 @@
+# musrt be done before any numba imports
+
+
 from oceantracker.main import OceanTracker
 
 import numpy as np
@@ -14,6 +17,8 @@ def main(args=None):
                 use_A_Z_profile=True,
                 particle_buffer_initial_size= 500,
                 use_resuspension=False,
+                NUMBA_cache_code=True,
+                #NUMBA_function_cache_size=1,
                 cProfile=True,
                 debug= True,
                 regrid_z_to_uniform_sigma_levels=True # obsolete param

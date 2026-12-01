@@ -7,7 +7,6 @@ from oceantracker.shared_info import shared_info as si
 
 # build node to cell map
 @njitOT
-#@njit(boundscheck=True)
 def build_node_to_triangle_map(tri, x):
     # build list  giving map from each node to list of cells which contain that node
 

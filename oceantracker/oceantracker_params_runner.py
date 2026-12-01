@@ -2,6 +2,7 @@ import psutil
 import sys
 from copy import deepcopy, copy
 from os import path
+
 import numpy as np
 import traceback
 
@@ -673,7 +674,7 @@ class OceanTrackerParamsRunner(object):
         # check numba code for SIMD
         with si.timer('Numba code info'):
             from oceantracker.util import numba_util
-            d['numba_code_info'] = numba_util.get_numba_func_info()
+            d['numba_code_info'] = numba_util.get_numba_func_info(si)
 
         case_info_file = path.join(si.output_files[ 'run_output_dir'],si.output_files['caseInfo_file'])
         json_util.write_JSON(case_info_file, d)

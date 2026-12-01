@@ -47,7 +47,7 @@ class _DefaultSettings(definitions._AttribDict):
     max_warnings = PVC(50,    int, min=0,doc_str='Number of warnings stored and written to output, useful in reducing file size when there are warnings at many time steps' )  # dont record more that this number of warnings, to keep caseInfo.json finite
     use_random_seed = PVC(False,  bool,doc_str='Makes results reproducible, only use for testing developments give the same results!', expert=True )
     NUMBA_function_cache_size = PVC(4048, int, min=128, expert=True,
-                                    doc_str='Size of memory cache for compiled numba functions in kB' )
+                                    doc_str='Size of memory cache for compiled numba functions in kB, unsure if this changes anything??' )
     NUMBA_cache_code = PVC(False, bool, expert=True,
                            doc_str='Speeds start-up by caching complied Numba code on disk in root output dir. Can ignore warning/bug from numba "UserWarning: Inspection disabled for cached code..."' )
 
