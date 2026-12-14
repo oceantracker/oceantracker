@@ -16,7 +16,7 @@ from oceantracker.util import json_util
 from oceantracker.util import  time_util, json_util,basic_util
 from oceantracker.reader._oceantracker_dataset import OceanTrackerDataSet
 from oceantracker.util.parameter_checking import ReaderMapAlternativesChecker, ReaderListMapAlternativesChecker
-from oceantracker.util.parameter_checking import ParamValueChecker, ParameterListChecker
+from oceantracker.util.parameter_checking import ParamValueChecker, ParameterListChecker, check_param_keys
 from oceantracker.field_group_manager import get_file_info
 
 
@@ -127,14 +127,29 @@ def _detect_hydro_file_format(reader_params, var_info, dim_info):
         # first check if essential variables are in the file
         p = deepcopy(reader_params)
         p['class_name'] = class_name
-        r, isf =  _import_reader(p, var_info, dim_info)
+        # candidates are given all the user's reader params, including those specific
+        # to another reader, eg hgrid_file_name, so their keys are not checked here
+        r, isf =  _import_reader(p, var_info, dim_info, check_keys=False)
 
         # break if all testes passed as found reader
         readers.append(r)
         is_format.append(isf)
         if isf:  break
 
-    if not any(is_format):
+    if any(is_format):
+        # make and merge defaults for found reader by reimporting,
+        # this time checking the user's param keys against the found reader
+        reader_params['class_name'] = class_name
+        reader,isf = _import_reader(reader_params, var_info, dim_info, check_keys=True)
+    else:
+        # a misspelled reader param, eg field_variable_map, can be why detection failed,
+        # so first report top level params not known to any of the tried readers
+        # (nested maps differ between readers, so their keys are not checked here)
+        known_to_any = {}
+        for r in readers:
+            known_to_any.update({key: None if type(item) == dict else item for key, item in r.default_params.items()})
+        check_param_keys(reader_params, known_to_any, ml, caller=readers[0] if len(readers) == 1 else None)
+
         ml.msg(f' In detecting file format, not all tests against known file format variables were passed')
         for r in readers:
             params= r.params
@@ -153,14 +168,11 @@ def _detect_hydro_file_format(reader_params, var_info, dim_info):
         ml.msg(f'Check file variable/dims., ' , hint='Adjust reader field/grid/dims maps to match file variables/dims',
                error = True)
 
-    # make and merge defaults for found reader
-    reader = readers[is_format.index(True)]
-
     ml.msg(f'Detected reader class_name = "{reader.__class__.__module__}.{reader.__class__.__name__}"',tabs=1)
     return reader
 
-def _import_reader(reader_params, var_info, dim_info):
-    reader = si.class_importer.make_class_instance_from_params('reader', reader_params)
+def _import_reader(reader_params, var_info, dim_info, check_keys=True):
+    reader = si.class_importer.make_class_instance_from_params('reader', reader_params, check_keys=check_keys)
     report = _do_hindcast_variables_match_format_report(reader, var_info, dim_info)
 
     # ensure vel params are correct
@@ -329,7 +341,6 @@ def _catalog_fields(reader):
 
         field_params = dict(time_varying=file_vars[v1]['time_varying'],
                             is3D=any(x in params['all_z_dims'] for x in file_vars[v1]['dims']),  )
-        field_params['zlevels'] = info['num_z_interfaces'] if field_params['is3D'] else 1
 
         # work out if variable is a vector field
         file_vars_info = {}
