@@ -2,15 +2,8 @@ from scipy.spatial import cKDTree
 import numpy as np
 
 from oceantracker.shared_info import shared_info as si
-from oceantracker.util import basic_util
-from oceantracker.util.profiling_util import function_profiler
-from time import perf_counter
-from oceantracker.util import numpy_util
-from oceantracker.interpolator.util import  triangle_eval_interp
-from oceantracker.particle_properties.util import  particle_operations_util
-from oceantracker.util.numba_util import njitOT, njitOTparallel
+from oceantracker.util.numba_util import njitOT, njitOTparallel, prange
 
-import numba as nb
 
 # globals to complile into numba to save pass arguments
 psf = si.particle_status_flags
@@ -72,7 +65,7 @@ class FindVerticalCellSigmaGrid(object):
 
         bad_z_fraction_count = 0
 
-        for nn in nb.prange(active.size):  # loop over active particles
+        for nn in prange(active.size):  # loop over active particles
             n = active[nn]
             zq = float(xq[n, 2])
             nodes = triangles[n_cell[n], :]
@@ -657,7 +650,7 @@ class dev_FindVerticalCell_LSCv2(object):
 
         bad_z_fraction_count = 0
 
-        for nn in nb.prange(active.size):  # loop over active particles
+        for nn in prange(active.size):  # loop over active particles
             n = active[nn]
             nodes = triangles[n_cell[n], :]  # nodes for the particle's cell
 
