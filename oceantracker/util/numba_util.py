@@ -1,53 +1,63 @@
-import numpy as np
-from os import environ
 import sys
-
-import numba 
 from time import perf_counter
+
+import numba
+import numpy as np
+from numba.core.caching import NullCache
 
 prange = numba.prange # shortcut for other code to use
 
 # dict of pointer to all njitOT and njitOTparallel decorated functions
 # used to record info about and tweak keyward arfs of njit  after decorator is used, eg cache
+# keyed by module + qualified name, so same named static methods of different classes in one module are all kept
 numba_func_info={}
+
+# disk caching of compiled code, set per run by tweak_njit_decorator_kwargs_to_user_settings
+# and also applied when a function is decorated, so modules imported later in a run
+# and jit functions defined inside other functions get the run's setting
+_use_disk_cache = False
+
+def _register(func, num_func):
+    if hasattr(func,'__name__'):
+        # record numba version of the function
+        key = func.__module__ + '.' + func.__qualname__
+        numba_func_info[key] = num_func
+    _apply_disk_cache_setting(num_func)
+    return num_func
+
+def _apply_disk_cache_setting(f):
+    if len(f.signatures) > 0: return # already compiled, so cache setting has no effect
+
+    if _use_disk_cache:
+        f.enable_caching()
+    elif not isinstance(f._cache, NullCache):
+        # numba has no public way to turn caching off, so restore the dispatcher's default null cache
+        f._cache = NullCache()
 
 def njitOT(func):
     # add ability to inspect the functions after compilation at end for SIMD code
-    #num_func = njit(func, *args)
-
-    num_func = numba.njit(func,)
-
-    if hasattr(func,'__name__'):
-        # record numba version of the function
-        key = func.__module__ + '.' + func.__name__
-        numba_func_info[key] = num_func
-
-    return num_func
+    return _register(func, numba.njit(func))
 
 def njitOTparallel(func):
     # add ability to inspect the functions after compilation at end for SIMD code
-    #num_func = njit(func, *args)
-
-    num_func = numba.njit(parallel=True, nogil=True)(func)
-
-    if hasattr(func,'__name__'):
-        # record numba version of the function
-        key = func.__module__ + '.' + func.__name__
-        numba_func_info[key] = num_func
-
-    return num_func
+    return _register(func, numba.njit(parallel=True, nogil=True)(func))
 
 # a function to tweak thread number anywhere in OT  code
 def set_num_threads(n_threads):
     numba.set_num_threads(n_threads)
 
+def disk_cache_used(settings):
+    # numba's cache index ignores the boundscheck debug option, so debug runs must not read or write the cache,
+    # otherwise they load code built without bounds checks, or write bounds checked code later normal runs load
+    return bool(settings['NUMBA_cache_code']) and not settings['debug']
+
 def tweak_njit_decorator_kwargs_to_user_settings(settings):
     # tweak numbas njit decorators kwargs to reflect users settings
     # after the njit decorator has been applied when they were imported
-    for key, f in numba_func_info.items():
-        if len(f.signatures)  > 0: continue # code already complied if it has signature
-
-        if settings.NUMBA_cache_code: f.enable_caching()
+    global _use_disk_cache
+    _use_disk_cache = disk_cache_used(settings)
+    for f in numba_func_info.values():
+        _apply_disk_cache_setting(f)
 
 def config_numba_environment_and_random_seed(settings, msg_logger, caller = None):
     # set numba environment after numba has been imported
@@ -71,7 +81,10 @@ def config_numba_environment_and_random_seed(settings, msg_logger, caller = None
     msg_logger.hori_line()
     msg_logger.msg(f'Numba setup: applied settings, max threads = {max_threads}, physical cores = {physical_cores}',
                     caller = caller ,
-                    hint=f" cache code = { settings['NUMBA_cache_code']}")
+                    hint=f" cache code = {disk_cache_used(settings)}")
+    if settings['NUMBA_cache_code'] and settings['debug']:
+        msg_logger.msg('Setting "NUMBA_cache_code" is ignored when "debug" is True, code is compiled fresh with bounds checking',
+                       caller=caller, note=True)
 
     msg_logger.hori_line()
     if settings['use_random_seed']:
@@ -107,7 +120,8 @@ def get_numba_func_info(si):
     for name, func in numba_func_info.items():
 
         if hasattr(func, 'signatures'):  # only code that has been compiled has a sig
-            mod, fname = name.rsplit('.',1)
+            # qualified name, eg class.method, so cannot split module from key
+            mod, fname = func.py_func.__module__, func.py_func.__qualname__
             stats= func.stats
             fd = dict(cache_path=stats.cache_path, signatures=[] )
 
