@@ -6,7 +6,7 @@ from oceantracker.util.parameter_checking import ParameterListChecker as PLC
 from oceantracker.util.parameter_checking import ParamValueChecker as PVC, ParameterTimeChecker as PTC
 
 from oceantracker.fields.reader_field import  ReaderField
-from oceantracker.util import time_util, ncdf_util
+from oceantracker.util import time_util, ncdf_util, numba_util
 from oceantracker.reader.util import find_time_interval
 from datetime import datetime
 from os import path
@@ -661,6 +661,7 @@ class _BaseReader(ParameterBaseClass):
         # spanning_steps -True returns  current and the next time step as list
         info = self.info
         nt_hindcast = find_time_interval.find_index_strictly_less_than(info['time_coord'], time_sec)
+
         # move to step above if backtracking, as moving backwards through the buffer
         if si.settings.backtracking and time_sec > self.get_time(nt_hindcast):
             # round up  to the next time step if backtracking
@@ -767,3 +768,4 @@ class _BaseReader(ParameterBaseClass):
 
     def close(self):
         pass
+
