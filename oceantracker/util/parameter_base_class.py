@@ -45,13 +45,10 @@ class ParameterBaseClass(_RootParameterBaseClass):
         self.partID_buffers={} # dict of int32 ID number buffers
         self.schedulers ={}
 
-
     def add_required_classes_and_settings(self,**kwargs):
         # this adds classes required by this a class using si.add_class.
         # reader/custom fields are  added with field group manager methods
         pass
-
-
 
     def final_setup(self):
         # setup done after all other classes have intitial_setup, ie things that depend on settingas of othe classes
