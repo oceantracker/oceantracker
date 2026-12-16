@@ -457,19 +457,20 @@ class _BaseReader(ParameterBaseClass):
     #------------------------------------------------------------------------------------------------
     def time_step_and_buffer_offsets(self, time_sec):
 
-        grid = self.grid
         info = self.info
 
         # find time first step in numerical step equal to or above
-        current_hydro_model_step = self.time_to_hydro_model_index(time_sec)
+        current_hydro_model_steps =np.asarray(self.time_to_hydro_model_index(time_sec, spanning_steps=True))
 
         # get time at first time step
-        time_hindcast = self.get_time(current_hydro_model_step)
+        time_hindcast = self.get_time(current_hydro_model_steps[0])
 
         # ring buffer locations of surrounding steps, above if forward, below if backwards
         current_buffer_steps = np.zeros((2,), dtype=np.int32)
-        current_buffer_steps[0] = current_hydro_model_step % si.settings.time_buffer_size
-        current_buffer_steps[1] = (current_hydro_model_step + int(si.run_info.model_direction)) % si.settings.time_buffer_size
+        current_buffer_steps[0] = current_hydro_model_steps[0] % si.settings.time_buffer_size
+        current_buffer_steps[1] = (current_hydro_model_steps[0] + int(si.run_info.model_direction)) % si.settings.time_buffer_size
+
+        current_buffer_steps2= current_hydro_model_steps % si.settings.time_buffer_size
 
         # sets the fraction of time step that current time is between
         # surrounding hindcast time steps
@@ -482,13 +483,12 @@ class _BaseReader(ParameterBaseClass):
                               hint='Error in  decoding hindcast time? hindcast files not properly sorted in time order? or code bug?',
                               warning=True, caller = self)
 
-        return current_hydro_model_step, current_buffer_steps, weight_time_steps
+        return current_buffer_steps, weight_time_steps
 
     def update(self, time_sec):
         # check if all time steps in buffer
 
         if not self.are_time_steps_in_buffer(time_sec):
-
             self.start_update_timer(add_to_timer_tree=False)  # already timed as "Reading hindcast"
             self.fill_time_buffer(time_sec)  # get next steps into buffer if not in buffer
 
@@ -689,7 +689,7 @@ class _BaseReader(ParameterBaseClass):
         return in_buffer
 
     def _time_steps_available(self, nt):
-        # which of  time steps are in the data set as a whole
+        # which of  time steps are in the reader/dataset as a whole
         sel =  np.logical_and( nt >= 0, nt < self.info['time_coord'].size)
         nt_available = nt[sel]
         return nt_available

@@ -19,7 +19,6 @@ class FieldGroupManager(ParameterBaseClass):
         self.n_buffer = np.zeros((2, ), dtype=np.int32)
 
         info = self.info
-        info['current_hydro_model_step']= 0
         info['weight_time_steps']= np.zeros((2,), dtype=np.float64)
         info['current_buffer_steps'] = np.zeros((2,), dtype=np.int32)
 
@@ -128,7 +127,7 @@ class FieldGroupManager(ParameterBaseClass):
         # plus global time step locations and time fractions od timre step and put results in interpolators step info numpy structure
         info = self.info
         grid =self.reader.grid
-        info['current_hydro_model_step'], info['current_buffer_steps'], info['weight_time_steps'] = self.reader.time_step_and_buffer_offsets(time_sec)
+        info['current_buffer_steps'], info['weight_time_steps'] = self.reader.time_step_and_buffer_offsets(time_sec)
         part_prop = si.class_roles.particle_properties
         reader = self.reader
         # find hori cell
@@ -239,7 +238,7 @@ class FieldGroupManager(ParameterBaseClass):
             triangle_eval_interp.time_independent_2D_scalar_field(output, field_instance.data,
                                             self.reader.grid['triangles'],n_cell, bc_coords, active)
         else:
-            current_hydro_model_step, current_buffer_steps, weight_time_steps = self.reader.time_step_and_buffer_offsets(time_sec)
+            current_buffer_steps, weight_time_steps = self.reader.time_step_and_buffer_offsets(time_sec)
             triangle_eval_interp.time_dependent_2D_scalar_field(current_buffer_steps, weight_time_steps, output,
                                       field_instance.data, self.reader.grid['triangles'], n_cell, bc_coords, active)
         return output
@@ -265,7 +264,7 @@ class FieldGroupManager(ParameterBaseClass):
         if time_sec is None:
             raise NotImplementedError("Time-independent interpolation of 3D fields is not yet implemented.")
         else:
-            current_hydro_model_step, current_buffer_steps, weight_time_steps =  self.reader.time_step_and_buffer_offsets(time_sec)
+            current_buffer_steps, weight_time_steps =  self.reader.time_step_and_buffer_offsets(time_sec)
             # if self.info["mode3D"] == 1:
             if True:
                 # these have spatially uniform and static map of z levels
