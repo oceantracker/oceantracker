@@ -483,7 +483,7 @@ def get_case(n_case, args):
     params['reader'].update(input_dir=root_input_dir, regrid_z_to_sigma_levels = not args.nativez,
                             file_mask=file_mask,
                             ignore_time_gaps = True if n_case in [100,] else False, # these cae have issues
-                            hindcast_catalog_cache_file=  path.join(r'F:\temp\OTcache', title.replace(' ','_'))+'_cat.json' if args.cache else None,
+                            #hindcast_catalog_cache_file=  path.join(r'F:\temp\OTcache', title.replace(' ','_'))+'_cat.json' if args.cache else None,
                             class_name=reader)
     if water_depth_file is not None:
         params['reader']['water_depth_file'] = water_depth_file
