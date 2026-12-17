@@ -112,24 +112,28 @@ class FieldGroupManager(ParameterBaseClass):
                              time_varying=True, dtype='float64', initial_value=0.)
         pass
 
-    def update_readers(self, time_sec):
-
-        self.reader.update(time_sec)
-
     def update_tidal_stranding_status(self, time_sec, alive):
         i = self.tidal_stranding
         i.timed_update(self.reader.grid, time_sec, alive)
 
-    def setup_time_step(self, time_sec, xq, active):
+    def setup_time_step(self, time_sec, xq=None, active=None):
 
         # set buffer index from this time and next inside stepinfo
         # get next two buffer time steps around the given time in reader ring buffer
         # plus global time step locations and time fractions od timre step and put results in interpolators step info numpy structure
         info = self.info
         grid =self.reader.grid
+        reader = self.reader
+
+        if not reader.are_time_steps_in_buffer(time_sec):
+            with si.timer('Reading hindcast'):
+                reader.update(time_sec)
+
         info['current_buffer_steps'], info['weight_time_steps'] = self.reader.time_step_and_buffer_offsets(time_sec)
         part_prop = si.class_roles.particle_properties
-        reader = self.reader
+
+        if xq is None: return # on first read there are no particles to find cells for
+
         # find hori cell
         sel_fix = self.interpolator.find_hori_cell(xq, active)
 

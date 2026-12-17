@@ -158,10 +158,6 @@ class NestedFields(ParameterBaseClass):
         d['date_span'] = time_util.seconds_to_pretty_duration_string(abs(d['end_time'] - d['start_time']))
         return d
 
-    def update_readers(self, time_sec):
-        for fgm in self.fgm_hydro_grids:
-            fgm.update_readers(time_sec)
-
     def add_reader_field(self, name, params):
         for fgm in self.fgm_hydro_grids:
             fgm.add_reader_field(name, params)
@@ -226,7 +222,7 @@ class NestedFields(ParameterBaseClass):
         #field_name, x, n_cell, bc_coords, time_sec = None, hydro_model_gridID = None
         return vals
 
-    def setup_time_step(self, time_sec, xq, active):
+    def setup_time_step(self, time_sec, xq =None, active= None):
 
         part_prop = si.class_roles.particle_properties
 

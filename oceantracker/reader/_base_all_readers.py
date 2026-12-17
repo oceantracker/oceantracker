@@ -486,13 +486,7 @@ class _BaseReader(ParameterBaseClass):
         return current_buffer_steps, weight_time_steps
 
     def update(self, time_sec):
-        # check if all time steps in buffer
-
-        if not self.are_time_steps_in_buffer(time_sec):
-            self.start_update_timer(add_to_timer_tree=False)  # already timed as "Reading hindcast"
-            self.fill_time_buffer(time_sec)  # get next steps into buffer if not in buffer
-
-            self.stop_update_timer()
+       self.fill_time_buffer(time_sec)  # get next steps into
 
     def fill_time_buffer(self,time_sec):
         # fill as much of  hindcast buffer as possible starting at global hindcast time step nt0_buffer

@@ -87,7 +87,8 @@ class Solver(ParameterBaseClass):
 
         # initial buffer fill
         with si.timer('Reading hindcast'):
-            fgm.update_readers(model_times[0])
+            fgm.setup_time_step(model_times[0])
+
 
 
         # run forwards through model time variable, which for backtracking are backwards in time
@@ -134,10 +135,6 @@ class Solver(ParameterBaseClass):
             t1 = model_times[n_time_step]
             # record info for any error dump
             info['time_sec'] = t1
-
-            with si.timer('Reading hindcast'):
-                fgm.update_readers(t1)
-
 
             # do integration step only for moving particles should this only be moving particles, with vel modifications and random walk
             is_moving = part_prop['status'].compare_all_to_a_value('eq', si.particle_status_flags.moving,  out=self.get_partID_buffer('B1'))
