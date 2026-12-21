@@ -45,7 +45,9 @@ def _get_file_list(reader_params):
                hint='Check reader parameter "input_dir"', fatal_error=True)
 
     mask = path.join(reader_params['input_dir'], '**', reader_params['file_mask'])  # add subdir search
-    file_list = glob(mask, recursive=True)
+    # sort, so files are cataloged in the same order whatever order the file system lists them,
+    # the time order is found later from the times in the files
+    file_list = sorted(glob(mask, recursive=True))
     if len(file_list) == 0:
         si.msg_logger.msg(f'No files found in input_dir, or its sub-dirs matching mask "{mask}"',
                           hint=f'searching with "gob" mask "{mask}"', fatal_error=True)

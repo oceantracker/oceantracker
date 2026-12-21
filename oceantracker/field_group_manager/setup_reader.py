@@ -74,8 +74,6 @@ def make_a_reader_from_params(reader_params):
 
     reader.add_hindcast_info()  # any tweaks for specific reader
 
-    _make_variable_time_step_to_fileID_map(reader, file_info)
-
     _catalog_fields(reader) # work out if mapped fields are  time varying , 2D, 3D etc
 
 
@@ -87,6 +85,9 @@ def make_a_reader_from_params(reader_params):
     # sort files into time order and add info to reader builder on if 3D hindcast and mapped field
     # uses times in files containing the velocity variable
     _time_sort_files(reader,file_info)
+
+    # must be after time sorting files, as the map follows the order of each variable's fileIDs
+    _make_variable_time_step_to_fileID_map(reader, file_info)
 
     _determine_vertical_grid_regridding(reader)
 
@@ -268,7 +269,7 @@ def _make_variable_time_step_to_fileID_map(reader, file_info):
         time_step_fileID_map = np.zeros((0,),dtype=np.int32)
         time_step_file_offset_map = np.zeros((0,), dtype=np.int32)
 
-        for fileID in  var['fileIDs']: #IDs have aleady been time sorted
+        for fileID in  var['fileIDs']: # IDs must already be time sorted, by _time_sort_files
             fi = file_info[fileID]
             n_time_steps = fi['time'].size # time steps in this file
             time_step_fileID_map =  np.append(time_step_fileID_map,fi['ID']*np.ones(( n_time_steps ,), dtype=np.int32))
