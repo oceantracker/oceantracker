@@ -18,13 +18,6 @@ class OceanTrackerDataSet(object):
         self.info =reader_info
 
 
-    def time_steps_available(self, nt):
-        # which of  time steps are in the data set
-        # used to calculate buffer index
-        sel =  np.logical_and( nt >= 0, nt < self.info['time_coord'].size)
-        nt_available = nt[sel]
-        return nt_available
-
     def read_data(self, file_var_name: str, nt=None):
         return self.read_variable(file_var_name, nt=nt).data
 
