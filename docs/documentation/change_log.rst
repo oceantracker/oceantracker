@@ -13,7 +13,7 @@ _______________________________
 Bug fixes
 ---------
 
-#. Fixed hindcasts files being read in the arbitrary order the file system lists the files, not in time order.
+#. Fixed hindcast files being read in the arbitrary order the file system lists the files, not in time order.
    
 
 Version '0.5.3.12 2026-12-21'
