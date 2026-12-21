@@ -7,6 +7,15 @@ Change log
 Note: All commits that change either model in- or output in any way are labeled as "breaking changes", excluding bug-fixes
 
 
+Version '0.5.3.13 2026-12-21'
+_______________________________
+
+Bug fixes
+---------
+
+#. Fixed hindcasts files being read in the arbitrary order the file system lists the files, not in time order.
+   
+
 Version '0.5.3.12 2026-12-21'
 _____________________________
 
