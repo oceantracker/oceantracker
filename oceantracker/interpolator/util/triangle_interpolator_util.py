@@ -3,8 +3,8 @@ from oceantracker.util.profiling_util import function_profiler
 
 # record variable to hold walk info/counts
 # to reduce number of args required in numba functions and be morr readable
-from oceantracker.util.numba_util import  njitOT, njitOTparallel
-import numba as nb
+from oceantracker.util.numba_util import  njitOT, njitOTparallel, prange
+
 
 import os
 from copy import copy
@@ -47,7 +47,7 @@ def check_if_point_inside_triangle_connected_to_node(x, node, node_to_tri_map,tr
     bc = np.zeros((N,3), dtype=np.float64)  # working space
     n_cell = np.full((N,),-1, np.int32)
 
-    for n in nb.prange(x.shape[0]):
+    for n in prange(x.shape[0]):
         nn = node[n]
         # loop over tri attached to node
         for m in range(tri_per_node[nn]):

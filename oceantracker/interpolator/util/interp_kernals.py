@@ -1,4 +1,3 @@
-from numba import njit
 from oceantracker.util.numba_util import njitOT
 #todo faster with signature!
 @njitOT

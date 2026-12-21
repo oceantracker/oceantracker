@@ -8,14 +8,16 @@ def main(args):
     ot.settings(time_step=1800,
                 use_dispersion=False,
              use_A_Z_profile=False,
-                NUMBA_cache_code=True,
+            NUMBA_cache_code=True,
             )
 
     ot.add_class('tracks_writer',update_interval = 1*3600, write_dry_cell_flag=False)
 
     #ot.settings(NUMBA_cache_code = True)
     hm = dd.hydro_model['demoSchism2D']
-    hm['reader'].update( file_mask='Random_order*.nc')
+    hm['reader'].update( file_mask='Random_order*.nc',
+                         hindcast_catalog_cache_file=r'F:\temp\OTcache\catalog_dev_test01.json'
+                         )
     ot.add_class('reader', **hm['reader'])
 
     # add a point release
@@ -32,7 +34,10 @@ def main(args):
 
     ot.add_class('particle_statistics', **dd.my_poly_stats_time,
                  polygon_list=[dict(points=hm['polygon'])])
-
+    ot.add_class('tracks_writer',update_interval = 1*3600, write_dry_cell_flag=False,
+                 turn_on_write_particle_properties_list=['nz_cell','z_fraction_water_velocity','z_fraction','water_velocity'],
+               time_steps_per_per_file= None if args.reference_case else 10  # dont split files ref case to test reading split files
+                 )
     case_info_file = ot.run()
 
     dd.compare_reference(case_info_file, args)

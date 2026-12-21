@@ -19,7 +19,6 @@ class FieldGroupManager(ParameterBaseClass):
         self.n_buffer = np.zeros((2, ), dtype=np.int32)
 
         info = self.info
-        info['current_hydro_model_step']= 0
         info['weight_time_steps']= np.zeros((2,), dtype=np.float64)
         info['current_buffer_steps'] = np.zeros((2,), dtype=np.int32)
 
@@ -36,9 +35,17 @@ class FieldGroupManager(ParameterBaseClass):
             reader_params = si.working_params['reader']
 
         self.reader, add_info = self._make_a_reader(reader_params)
+        reader = self.reader
+
+        # enforce time step not larger than hindcast time step
+        if   si.settings.time_step > reader.info['time_step']:
+            ml.msg(f'Particle tracking time step is longer than hindcast time step', error=True,
+                   caller = reader,
+                   hint=f'Model  ={si.settings.time_step} sec, hindcast {reader.info["time_step"]} sec')
+
         # write catalog
-        json_util.write_JSON(path.join(si.run_info.run_output_dir, f'hindcast_catalog{info["gridID"]:03d}'),
-                             self.reader.dataset.info)
+        json_util.write_JSON(path.join(si.run_info.run_output_dir, f'reader_info_{info["gridID"]:03d}'),
+                             self.reader.info)
         self.interpolator = self._set_up_interpolator( self.reader)
 
         if gridID == 0:
@@ -105,24 +112,28 @@ class FieldGroupManager(ParameterBaseClass):
                              time_varying=True, dtype='float64', initial_value=0.)
         pass
 
-    def update_readers(self, time_sec):
-
-        self.reader.update(time_sec)
-
     def update_tidal_stranding_status(self, time_sec, alive):
         i = self.tidal_stranding
         i.timed_update(self.reader.grid, time_sec, alive)
 
-    def setup_time_step(self, time_sec, xq, active):
+    def setup_time_step(self, time_sec, xq=None, active=None):
 
         # set buffer index from this time and next inside stepinfo
         # get next two buffer time steps around the given time in reader ring buffer
-        # plus global time step locations and time ftactions od timre step and put results in interpolators step info numpy structure
+        # plus global time step locations and time fractions od timre step and put results in interpolators step info numpy structure
         info = self.info
         grid =self.reader.grid
-        info['current_hydro_model_step'], info['current_buffer_steps'], info['weight_time_steps'] = self.reader._time_step_and_buffer_offsets(time_sec)
-        part_prop = si.class_roles.particle_properties
         reader = self.reader
+
+        if not reader.are_time_steps_in_buffer(time_sec):
+            with si.timer('Reading hindcast'):
+                reader.update(time_sec)
+
+        info['current_buffer_steps'], info['weight_time_steps'] = self.reader.time_step_and_buffer_offsets(time_sec)
+        part_prop = si.class_roles.particle_properties
+
+        if xq is None: return # on first read there are no particles to find cells for
+
         # find hori cell
         sel_fix = self.interpolator.find_hori_cell(xq, active)
 
@@ -163,7 +174,6 @@ class FieldGroupManager(ParameterBaseClass):
             # 2D run
             self.interpolator.update_tide_waterdepth(fields,info['current_buffer_steps'], info['weight_time_steps'],
                                                      active)
-
     def _make_a_reader(self, reader_params):
         # build a readers
         reader = setup_reader.make_a_reader_from_params(reader_params)
@@ -177,7 +187,7 @@ class FieldGroupManager(ParameterBaseClass):
         # tag field group as 3D etc
         add_info= {}
         for n in ['is3D', 'geographic_coords','has_A_Z_profile','has_open_boundary',
-                  'has_bottom_stress','start_time','end_time','input_dir']:
+                  'has_bottom_stress','start_time','end_time']:
             add_info[n] = reader.info[n]
         return reader, add_info
 
@@ -232,7 +242,7 @@ class FieldGroupManager(ParameterBaseClass):
             triangle_eval_interp.time_independent_2D_scalar_field(output, field_instance.data,
                                             self.reader.grid['triangles'],n_cell, bc_coords, active)
         else:
-            current_hydro_model_step, current_buffer_steps, weight_time_steps = self.reader._time_step_and_buffer_offsets(time_sec)
+            current_buffer_steps, weight_time_steps = self.reader.time_step_and_buffer_offsets(time_sec)
             triangle_eval_interp.time_dependent_2D_scalar_field(current_buffer_steps, weight_time_steps, output,
                                       field_instance.data, self.reader.grid['triangles'], n_cell, bc_coords, active)
         return output
@@ -258,7 +268,7 @@ class FieldGroupManager(ParameterBaseClass):
         if time_sec is None:
             raise NotImplementedError("Time-independent interpolation of 3D fields is not yet implemented.")
         else:
-            current_hydro_model_step, current_buffer_steps, weight_time_steps =  self.reader._time_step_and_buffer_offsets(time_sec)
+            current_buffer_steps, weight_time_steps =  self.reader.time_step_and_buffer_offsets(time_sec)
             # if self.info["mode3D"] == 1:
             if True:
                 # these have spatially uniform and static map of z levels

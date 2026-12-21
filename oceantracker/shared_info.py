@@ -5,6 +5,7 @@ from oceantracker.util.parameter_checking import ParamValueChecker as PVC, Param
 
 from oceantracker.util import class_importer_util
 from oceantracker.util.message_logger import  MessageLogger
+from oceantracker.util.timer_tree import run_timer
 
 from time import  perf_counter
 
@@ -46,11 +47,10 @@ class _DefaultSettings(definitions._AttribDict):
     max_warnings = PVC(50,    int, min=0,doc_str='Number of warnings stored and written to output, useful in reducing file size when there are warnings at many time steps' )  # dont record more that this number of warnings, to keep caseInfo.json finite
     use_random_seed = PVC(False,  bool,doc_str='Makes results reproducible, only use for testing developments give the same results!', expert=True )
     NUMBA_function_cache_size = PVC(4048, int, min=128, expert=True,
-                                    doc_str='Size of memory cache for compiled numba functions in kB' )
+                                    doc_str='Size of memory cache for compiled numba functions in kB, unsure if this changes anything??' )
     NUMBA_cache_code = PVC(False, bool, expert=True,
                            doc_str='Speeds start-up by caching complied Numba code on disk in root output dir. Can ignore warning/bug from numba "UserWarning: Inspection disabled for cached code..."' )
-    NUMBA_fastmath = PVC(False, bool, expert=True,
-                           doc_str='Use NUmbas fastmath mode to speed operation with slight reduction in accuracy"')
+
     multiprocessing_case_start_delay = PVC(0., int,  obsolete=True , doc_str='No longer needed in threaded version of code, remove this parameter from settings' )
     write_tracks = PVC(True, bool, doc_str='Flag if "True" will write particle tracks to disk. For large runs and statistics done on the fly, is normally set to False to reduce output volumes' )
     user_note = PVC('No user note', str, doc_str='Any run note to store in case info file' )
@@ -100,6 +100,7 @@ class _DefaultSettings(definitions._AttribDict):
                                            doc_str='setting "regrid_z_to_uniform_sigma_levels" has moved to be a reader parameter "regrid_z_to_sigma_levels", so set when adding reader class')
     regrid_z_to_sigma_levels = PVC(True, bool, obsolete=True,
                                            doc_str='setting "regrid_z_to_sigma_levels" has moved to be a reader parameter "regrid_z_to_sigma_levels", so set when adding reader class')
+    NUMBA_fastmath = PVC(False, bool, obsolete=True,  doc_str='Use Numba fastmath option is no longer supported, remove this parameter')
 # blocks that make up parts of shared info
 class _ClassRoles(definitions._AttribDict):
     release_groups = {}
@@ -188,6 +189,7 @@ class _SharedInfoClass():
     run_info  = _RunInfo()
     hindcast_info = None
     msg_logger = MessageLogger()
+    timer = run_timer  # call-path timer tree, see util/timer_tree.py
 
     class_importer = class_importer_util.ClassImporter(msg_logger)
     info = _UseFullInfo
@@ -205,7 +207,7 @@ class _SharedInfoClass():
     def _setup_shared_info(self):
         # this allows shared info to make a class importer when needed
         self.msg_logger.reset()
-        self.block_timers = {}
+        self.timer.reset()
 
         # run info is a process wide singleton, so rebuild its values from the class defaults,
         # otherwise state leaks into any later run in the same process, eg "continuing" is set
@@ -296,11 +298,8 @@ class _SharedInfoClass():
                     if i is not None:  p.append(i)
         return p
     def block_timer(self,name, t0):
-        b = self.block_timers
-        if name not in b:
-            b[name] = dict(time=0.,calls=0)
-        b[name]['time'] += perf_counter()-t0
-        b[name]['calls'] += 1
+        # legacy, adds time since t0 under the timer now running, use  "with si.timer(name):"  instead
+        self.timer.add_elapsed(name, t0)
 
     def _accumulate_cell_finder_stats_in_runinfo(self, new_counts :dict):
         # acumuate counts of particle numbers walk, bad etc

@@ -7,11 +7,12 @@ from oceantracker.util.parameter_checking import ParamValueChecker as PVC, Param
 
 from oceantracker.fields.reader_field import  ReaderField
 from oceantracker.util import time_util, ncdf_util, numba_util
+from oceantracker.reader.util import find_time_interval
 from datetime import datetime
 from os import path
 from time import perf_counter
 from oceantracker.util.basic_util import nopass, get_role_from_base_class_file_name
-import oceantracker.reader.util.hydromodel_grid_transforms as hydromodel_grid_transforms
+from oceantracker.reader.util import hydromodel_grid_transforms, find_time_interval
 from oceantracker.util.triangle_utilities import split_quad_cells
 from oceantracker.util.cord_transforms import fix_any_spanning180east
 from oceantracker.util import triangle_utilities, basic_util, cord_transforms
@@ -28,18 +29,21 @@ class _BaseReader(ParameterBaseClass):
         self.add_default_params(
             input_dir= PVC(None, str, is_required=True),
             file_mask= PVC(None, str, is_required=True, doc_str='Mask for file names, eg "scout*.nc", finds all files matching in  "input_dir" and its sub dirs that match the file_mask pattern'),
-            geographic_coords= PVC(None, bool, doc_str='Read file coords as geographic values,normaly auto-detects if in geographic coords, using this setting  forces reading as geograraphic coord if auto-dectect fails',
-                                     expert=True),
+            hindcast_catalog_cache_file=PVC(None, str,expert=True,
+                    doc_str='Speed startup by reading a hindcast files/variable catalog json file, if found otherwise create catalog for future runs. Must give full dir and name, eg C:\temp\my_hindcast_catalog.json, if issues delete catalog file to rebuild it or set this param=None'),
+
+            geographic_coords= PVC(None, bool, expert=True ,
+                    doc_str='Read file coords as geographic values,normaly auto-detects if in geographic coords, using this setting  forces reading as geograraphic coord if auto-detect fails',
+                                    ),
             time_buffer_size= PVC(24, int, min=2, doc_str='This reader parameter has be removed,  now a top level setting , use  setting "time_buffer_size"', obsolete=True),
-            load_fields= PLC(None, str,
+            load_fields= PLC(None, str, make_list_unique=True,
                                doc_str=' A list of names of any additional variables to read and interplolate to give particle values, eg. a concentration field (water_veloctiy, tide and water_depth fields are always loaded). If a given name is in field_variable_map, then the mapped file variables will be used internally and in output. If not the given file variable name will be used internally and in particle property output. For any additional vector fields user must supply a file variable map in the "field_variable_map" parameter',
-                               make_list_unique=True),
+                              ),
             required_feilds=PLC(['water_depth'], str,
-                                doc_str='List of internal variables that must be in the hindcast (water_velocity is deal with separately)'),
+                                doc_str='List of internal variables that must be in the hindcast (water_velocity is dealt with separately)'),
             required_grid_variables=PLC(['time', 'x', 'y'], str,
                                 doc_str='List of internal variables that must be in the hindcast'),
             required_dimensions=PLC([], str,    doc_str='List of internal dimension_map names that must be in the hindcast'),
-
             one_based_indices= PVC(False, bool, doc_str='File has indices starting at 1, not pythons zero, eg node numbers in triangulation/simplex'),
             EPSG_code= PVC(None, int, doc_str='integer code for coordinate transform of hydro-model, only used if setting "use_geographic_coords"= True and hindcast not in geographic coords, EPSG for New Zealand Transverse Mercator 2000 = 2193, find codes at https://spatialreference.org/'),
             max_numb_files_to_load= PVC(10 ** 7, int, min=1,
@@ -64,8 +68,8 @@ class _BaseReader(ParameterBaseClass):
                             ),
 
         field_variables= PLC(None, str, obsolete=True, doc_str=' parameter obsolete, use "load_fields" parameter, with field_variable_map if needed', make_list_unique=True),
-
         drop_variables= PLC(None, str, expert=True, doc_str='List of problematic file variable names to ignore, eg non-critcal variables not present in all files/all times', make_list_unique=True),
+        ignore_time_gaps=PVC(False, bool,doc_str='Keep running even if gaps due to missing time steps/files are found'),
         regrid_z_to_sigma_levels = PVC(True, bool,
                 doc_str='much faster 3D runs by re-griding hydo-model fields for S-layer or LSC vertical grids (eg. SCHISM),  into uniform sigma levels on read based on sigma most curve z_interface profile. Some hydo-model are already uniform sigma, so this param is ignored, eg ROMS')
 
@@ -122,11 +126,6 @@ class _BaseReader(ParameterBaseClass):
     # core reader processes
 
     def initial_setup(self):
-        # build data set from reader builder catalog
-
-        # map variable internal names to names in NETCDF file
-        # set update default value and vector variables map  based on given list
-        # first build data set
 
         self._build_hori_and_vert_grids()
 
@@ -149,32 +148,13 @@ class _BaseReader(ParameterBaseClass):
 
     def final_setup(self):      pass
 
-    def detect_vel_var_and_if_3D(self, dataset):
-        # work out if vel or depth aver. vel is present and if these are 2D
-        # hindcast is 3D if velocity has any z dim
-        params= self.params
-        fvm = params['field_variable_map']
-        gvm = params['grid_variable_map']
-        dm = params['dimension_map']
-        file_vars = dataset.info['variables']
 
-        if fvm['water_velocity'][0] in file_vars:
-            vel_vars = fvm['water_velocity']
-        elif fvm['water_velocity_depth_averaged'][0] in file_vars:
-            vel_vars =fvm['water_velocity_depth_averaged']
-        else:
-            vel_vars=None
-        # see if vel has any z dimensions
-        if vel_vars is not None:
-            is3D = any([d in file_vars[vel_vars[0]]['dims'] for d in params['all_z_dims']])
-        else:
-            is3D= False
-        return vel_vars, is3D
 
     def _build_hori_and_vert_grids(self, ):
         params = self.params
         grid = self.grid
         info = self.info
+
         self.build_hori_grid(grid)
         self._construct_hori_grid_variables()
         si.msg_logger.hori_line('Hindcast info')
@@ -268,7 +248,7 @@ class _BaseReader(ParameterBaseClass):
         grid = self.grid
 
         msg_logger = si.msg_logger
-        msg_logger.progress_marker('Starting grid setup',tabs=0)
+        msg_logger.msg('Starting grid setup',tabs=1)
 
         # node to cell map
         t0 = perf_counter()
@@ -460,7 +440,7 @@ class _BaseReader(ParameterBaseClass):
             if params['regrid_z_to_sigma_levels']:
                 # applies to LSC and Slayer grids if requested (the default)
                 reader_util.ensure_velocity_at_bottom_is_zero_ragged_bottom(data, self.grid['bottom_interface_index']) # zero bottom before regrid
-                data = self._vertical_regrid_Slayer_or_LSC_grid_to_uniform_sigma('water_velocity', data)
+                data = self._vertical_regrid_Slayer_or_LSC_grid_to_uniform_sigma('water_velocity', data,buffer_index)
 
             # ensure vel at bottom is zero
             if info['vert_grid_type'] in [si.vertical_grid_types.LSC, si.vertical_grid_types.Zfixed]:
@@ -475,26 +455,22 @@ class _BaseReader(ParameterBaseClass):
         return data
 
     #------------------------------------------------------------------------------------------------
-    def _time_step_and_buffer_offsets(self, time_sec):
+    def time_step_and_buffer_offsets(self, time_sec):
 
-        grid = self.grid
         info = self.info
-        bi = self.info['buffer_info']
 
         # find time first step in numerical step equal to or above
-        current_hydro_model_step = numba_util.find_last_less_than(info['time_coord'], time_sec)
-
-        if si.settings.backtracking and time_sec > self.get_time(current_hydro_model_step):
-            # round up  to the next time step if backtracking
-            current_hydro_model_step += 1 # need next one if working backwards
+        current_hydro_model_steps =np.asarray(self.time_to_hydro_model_index(time_sec, spanning_steps=True))
 
         # get time at first time step
-        time_hindcast = self.get_time(current_hydro_model_step)
+        time_hindcast = self.get_time(current_hydro_model_steps[0])
 
         # ring buffer locations of surrounding steps, above if forward, below if backwards
         current_buffer_steps = np.zeros((2,), dtype=np.int32)
-        current_buffer_steps[0] = current_hydro_model_step % si.settings.time_buffer_size
-        current_buffer_steps[1] = (current_hydro_model_step + int(si.run_info.model_direction)) % si.settings.time_buffer_size
+        current_buffer_steps[0] = current_hydro_model_steps[0] % si.settings.time_buffer_size
+        current_buffer_steps[1] = (current_hydro_model_steps[0] + int(si.run_info.model_direction)) % si.settings.time_buffer_size
+
+        current_buffer_steps2= current_hydro_model_steps % si.settings.time_buffer_size
 
         # sets the fraction of time step that current time is between
         # surrounding hindcast time steps
@@ -507,17 +483,10 @@ class _BaseReader(ParameterBaseClass):
                               hint='Error in  decoding hindcast time? hindcast files not properly sorted in time order? or code bug?',
                               warning=True, caller = self)
 
-        return current_hydro_model_step, current_buffer_steps, weight_time_steps
+        return current_buffer_steps, weight_time_steps
 
     def update(self, time_sec):
-        # check if all time steps in buffer
-
-        if not self.are_time_steps_in_buffer(time_sec):
-
-            self.start_update_timer()
-            self.fill_time_buffer(time_sec)  # get next steps into buffer if not in buffer
-
-            self.stop_update_timer()
+       self.fill_time_buffer(time_sec)  # get next steps into
 
     def fill_time_buffer(self,time_sec):
         # fill as much of  hindcast buffer as possible starting at global hindcast time step nt0_buffer
@@ -541,7 +510,7 @@ class _BaseReader(ParameterBaseClass):
 
         # get required time step and trim to size of hindcast
         nt_available = nt0_hindcast + md * np.arange(buffer_size)
-        nt_available = self.dataset.time_steps_available(nt_available) # trim to fit hindcast
+        nt_available = self._time_steps_available(nt_available) # trim to fit hindcast
 
         buffer_index = self.hydro_model_index_to_buffer_index(nt_available)
         s = f' Reading {buffer_index.size:2d} time steps, '
@@ -566,7 +535,7 @@ class _BaseReader(ParameterBaseClass):
             data =  self.read_field_data(name, field, nt_available)
 
             if field.is3D() and params['regrid_z_to_sigma_levels']:
-                data = self._vertical_regrid_Slayer_or_LSC_grid_to_uniform_sigma(name, data)
+                data = self._vertical_regrid_Slayer_or_LSC_grid_to_uniform_sigma(name, data, buffer_index)
 
             # insert data
             field.data[buffer_index, ...] = data
@@ -584,25 +553,25 @@ class _BaseReader(ParameterBaseClass):
         bi['time_steps_in_buffer'] = nt_available.tolist()
         num_read = nt_available.size
         bi['buffer_available'] -= num_read
-        si.msg_logger.progress_marker(f' read {num_read:3d} time steps in  {perf_counter() - t0:3.1f} sec, from {info["input_dir"]} ', tabs=2)
+        si.msg_logger.progress_marker(f' read {num_read:3d} time steps in  {perf_counter() - t0:3.1f} sec, from {params["input_dir"]} ', tabs=2)
 
 
-    def read_field_data(self, name, field, nt_index=None):
-        data = self._assemble_field_components(field, nt_index)
+    def read_field_data(self, name, field, nt_hindcast=None):
+        data = self._assemble_field_components(field, nt_hindcast)
         data = self.preprocess_field_variable(name, self.grid, data)  # any tweaks required before use
         return data
 
-    def _assemble_field_components(self, field, nt_index):
+    def _assemble_field_components(self, field, nt_hindcast):
         # read scalar fields / join together the components which make vector from component list
 
         s = list(field.data.shape)
-        s[0] = 1 if nt_index is None else nt_index.size
+        s[0] = 1 if nt_hindcast is None else nt_hindcast.size
         out = np.zeros(s, dtype=np.float32)  # todo faster make a generic  buffer at start
 
         m = 0  # num of vector components read so far
         for var_name, var_info in field.info['file_vars_info'].items() :
             if var_name is None: continue
-            data = self.read_file_var_as_4D_nodal_values(var_name, var_info,  nt=nt_index)
+            data = self.read_file_var_as_4D_nodal_values(var_name, var_info, nt=nt_hindcast)
             m1 = m + var_info['vector_components_per_file_var']
             # get view of where in buffer data is to be placed
             out[:, :, :, m:m1] = data
@@ -652,51 +621,73 @@ class _BaseReader(ParameterBaseClass):
         # get preloaded times at given time steps
         return  self.info['time_coord'][nt_hindcast]
 
-    def _vertical_regrid_Slayer_or_LSC_grid_to_uniform_sigma(self, name, data):
+    def _vertical_regrid_Slayer_or_LSC_grid_to_uniform_sigma(self, name, data,buffer_index):
         grid = self.grid
         fields = self.fields
 
         s = list(np.asarray(data.shape, dtype=np.int32))
         s[2] = grid['sigma_interface'].size
         out = np.full(tuple(s), np.nan, dtype=np.float32) # move to interp_4D_field_to_fixed_sigma_values?
-
+        # note data is not in buffer yet, tide is already in the buffer at different time steps to data,
+        # so need use buffer_index to get correct time step for tide
         data_out = hydromodel_grid_transforms.interp_4D_field_to_fixed_sigma_values(
                             grid['z_interface_fractions'], grid['bottom_interface_index'],
                             grid['sigma_interface'],
                             fields['water_depth'].data, fields['tide'].data,
                             si.settings.z0, si.settings.minimum_total_water_depth,
                             data, out,
-                            name == 'water_velocity')
+                            name == 'water_velocity',buffer_index)
         if False:
             # check regridded profiles look reasonable
             from matplotlib import  pyplot as plt
             nt = 1
             n = 75
-
             plt.plot(grid['z_interface_fractions'][ n, :], data[nt, n, :, 0], c='g')
             plt.plot(grid['sigma_interface'],data_out[nt,n,:,0],c='r')
             plt.show()
         return data_out
 
-    # convert, time etc to hindcast/ buffer index
-    def time_to_hydro_model_index(self, time_sec):
-        # convert date time to global time step in hindcast just before/after when forward/backtracking
-        # always move forward through buffer, but file info is always forward in time
-        return self.dataset.get_time_step(time_sec,si.settings.backtracking)
+    # convert, time to hindcast global time step
+    def time_to_hydro_model_index(self, time_sec :float,spanning_steps=False):
+        # finds the hydro model time steps spanning at "time"
+        # i.e. convert time to global time step in hindcast just before/after when forward/backtracking
+        # always move forward through buffer,
+        # spanning_steps -True returns  current and the next time step as list
+        info = self.info
+        nt_hindcast = find_time_interval.find_index_strictly_less_than(info['time_coord'], time_sec)
+
+        # move to step above if backtracking, as moving backwards through the buffer
+        if si.settings.backtracking and time_sec > self.get_time(nt_hindcast):
+            # round up  to the next time step if backtracking
+            nt_hindcast += 1  # need next one if working backwards
+
+        if spanning_steps:
+            # return array of this and next/spanning time step
+            # assumes that model time step <= hindcast timestep,
+            # so next is always 1 away from nt_hindcast
+            return [nt_hindcast,nt_hindcast + si.run_info.model_direction]
+        else:
+            return nt_hindcast # only return
 
     def hydro_model_index_to_buffer_index(self, nt_hindcast):
-        # ring buffer mapping
+        # ring buffer mapping of global hindcast time step to buffer index
         return nt_hindcast % si.settings.time_buffer_size
-
 
     def are_time_steps_in_buffer(self, time_sec):
         # check if next two steps of remaining  hindcast time steps required to run  are in the buffer
         bi = self.info['buffer_info']
-        model_dir = si.run_info.model_direction
 
-        # get hindcast time step at current time
-        nt_hindcast = self.time_to_hydro_model_index(time_sec)
-        return nt_hindcast in bi['time_steps_in_buffer'] and nt_hindcast + model_dir in bi['time_steps_in_buffer']
+        # get spanning hindcast time steps
+        nt_hindcast = self.time_to_hydro_model_index(time_sec,spanning_steps=True)
+        in_buffer = len(set(bi['time_steps_in_buffer']) & set(nt_hindcast)) == 2
+
+        return in_buffer
+
+    def _time_steps_available(self, nt):
+        # which of  time steps are in the reader/dataset as a whole
+        sel =  np.logical_and( nt >= 0, nt < self.info['time_coord'].size)
+        nt_available = nt[sel]
+        return nt_available
 
     def detect_lonlat_grid(self):
         params = self.params
@@ -769,6 +760,6 @@ class _BaseReader(ParameterBaseClass):
         #json_util.write_JSON(path.join(output_files['run_output_dir'], output_files['grid_outline']), grid['grid_outline'])
 
 
-
     def close(self):
         pass
+

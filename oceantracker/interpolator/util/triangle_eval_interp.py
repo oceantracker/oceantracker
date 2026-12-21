@@ -1,8 +1,7 @@
 import numpy as np
 from oceantracker.util import  basic_util
 from oceantracker.util.profiling_util import function_profiler
-from oceantracker.util.numba_util import njitOT, njitOTparallel
-import numba as nb
+from oceantracker.util.numba_util import njitOT, njitOTparallel, prange
 
 @njitOTparallel
 def interp_tide_water_depth(n_buffer, weight_time_steps,
@@ -15,7 +14,7 @@ def interp_tide_water_depth(n_buffer, weight_time_steps,
     wdf = water_depth_field[0, :, 0, 0]
 
     # loop over active particles and vector components
-    for nn in nb.prange(active.size):
+    for nn in prange(active.size):
         n = active[nn]
         nodes = triangles[n_cell[n], :]  # nodes for the particle's cell
         # interp water depth
@@ -36,7 +35,7 @@ def time_independent_2D_scalar_field(F_out, F_data, triangles, n_cell, bc_coords
     # do interpolation in place, ie write directly to F_interp for isActive particles
     # time independent  2D scalar fields , eg water-depth
     F = F_data[0, :, 0, 0]
-    for nn in nb.prange(active.size):
+    for nn in prange(active.size):
         n = active[nn]
         # loop over each node in triangle
         Fsum = 0.
@@ -54,7 +53,7 @@ def time_independent_2D_vector_field(F_out, F_data, triangles, n_cell, bc_coords
 
     # scalar, eg water-depth
     F = F_data[0, :, 0, :]
-    for nn in nb.prange(active.size):
+    for nn in prange(active.size):
         n = active[nn]
         # loop over each node in triangle
         for c in range(2): F_out[n,c] = 0.  # zero out for summing
@@ -75,7 +74,7 @@ def time_dependent_2D_scalar_field(n_buffer, weight_time_steps, F_out, F_data, t
     F2 = F_data[n_buffer[1], :, 0, 0]
 
     # loop over active particles and vector components
-    for nn in nb.prange(active.size):
+    for nn in prange(active.size):
         n = active[nn]
         # loop over isActive particles and vector components
         F = 0. # zero out for summing
@@ -97,7 +96,7 @@ def time_dependent_2D_vector_field(n_buffer, weight_time_steps, F_out, F_data, t
     F2 = F_data[n_buffer[1], :, 0, :]
 
     # loop over active particles and vector components
-    for nn in nb.prange(active.size):
+    for nn in prange(active.size):
         n = active[nn]
         # loop over isActive particles and vector components
         for i in range(2): F_out[n, i] = 0. # zero out for summing
@@ -123,7 +122,7 @@ def time_dependent_3D_scalar_field_data_in_all_layers(n_buffer, weight_time_step
     F2 = F_data[n_buffer[1], :, :, 0]
 
     # loop over active particles and vector components
-    for nn in nb.prange(active.size):
+    for nn in prange(active.size):
         n = active[nn]
 
         zf2 = z_fraction[n]
@@ -154,7 +153,7 @@ def time_dependent_3D_vector_field_data_in_all_layers(n_buffer, weight_time_step
     frac0, frac1 = weight_time_steps[0],weight_time_steps[1]
 
     # loop over active particles and vector components
-    for nn in nb.prange(active.size):
+    for nn in prange(active.size):
         n = active[nn]
         zf2 = z_fraction[n]
         zf1 = 1. - zf2
@@ -190,7 +189,7 @@ def time_dependent_3D_scalar_field_ragged_bottom(n_buffer, weight_time_steps, F_
     F2 = F_data[n_buffer[1], :, :, 0]
 
     # loop over active particles and vector components
-    for nn in nb.prange(active.size):
+    for nn in prange(active.size):
         n = active[nn]
         F_out[n] = 0. # zero out for summing
         zf = z_fraction[n]
@@ -221,7 +220,7 @@ def time_dependent_3D_vector_field_ragged_bottom(n_buffer, weight_time_steps, F_
     F2 = F_data[n_buffer[1], :, :, :]
 
     # loop over active particles and vector components
-    for nn in nb.prange(active.size):
+    for nn in prange(active.size):
         n = active[nn]
         for i in range(3): F_out[n, i] = 0. # zero out for summing
         zf = z_fraction[n]
@@ -256,7 +255,7 @@ def time_dependent_3D_scalar_layer_value_data_in_all_layers(n_buffer, weight_tim
     F1 = F_data[n_buffer[0], :, :, 0]
     F2 = F_data[n_buffer[1], :, :, 0]
 
-    for nn in nb.prange(active.size):
+    for nn in prange(active.size):
         n = active[nn]
         nz = nz_cell[n]
         F = 0.
@@ -273,7 +272,7 @@ def time_dependent_3D_vector_layer_value_data_in_all_layers(n_buffer, weight_tim
     F1 = F_data[n_buffer[0], :, :, :]
     F2 = F_data[n_buffer[1], :, :, :]
 
-    for nn in nb.prange(active.size):
+    for nn in prange(active.size):
         n = active[nn]
         nz = nz_cell[n]
         for c in range(3): F_out[n, c] = 0.  # zero out for summing
@@ -290,7 +289,7 @@ def time_dependent_3D_scalar_layer_value_ragged_bottom(n_buffer, weight_time_ste
     F1 = F_data[n_buffer[0], :, :, 0]
     F2 = F_data[n_buffer[1], :, :, 0]
 
-    for nn in nb.prange(active.size):
+    for nn in prange(active.size):
         n = active[nn]
         F = 0.
         for m in range(3):
@@ -308,7 +307,7 @@ def time_dependent_3D_vector_layer_value_ragged_bottom(n_buffer, weight_time_ste
     F1 = F_data[n_buffer[0], :, :, :]
     F2 = F_data[n_buffer[1], :, :, :]
 
-    for nn in nb.prange(active.size):
+    for nn in prange(active.size):
         n = active[nn]
         for c in range(3): F_out[n, c] = 0.  # zero out for summing
         for m in range(3):

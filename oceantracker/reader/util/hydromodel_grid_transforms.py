@@ -65,9 +65,9 @@ def find_node_with_smallest_bot_layer(z_fractions,bottom_interface_index):
 @njitOTparallel
 def  interp_4D_field_to_fixed_sigma_values(z_interface_fractions,bottom_interface_index,sigma,
                                            water_depth,tide,z0,minimum_total_water_depth,
-                                           data,out, is_water_velocity):
+                                           data,out, is_water_velocity, buffer_index):
     # assumes time invariant z_interface_fractions, linear interp
-    # set up space
+    # set up space, not
     for nt in prange(out.shape[0]):
         for node in range(out.shape[1]):
             nz_bottom =  int(bottom_interface_index[node])
@@ -92,7 +92,7 @@ def  interp_4D_field_to_fixed_sigma_values(z_interface_fractions,bottom_interfac
                 # by adjusting f
                 if is_water_velocity and nz_data == nz_bottom:
                     # get total water depth
-                    twd = max( abs(tide[nt, node, 0, 0] + water_depth[0, node, 0, 0]), minimum_total_water_depth)
+                    twd = max( abs(tide[buffer_index[nt], node, 0, 0] + water_depth[0, node, 0, 0]), minimum_total_water_depth)
 
                     # dz is  bottom layer thickness in meters, in original hydro model data
                     dz =  twd*dzf

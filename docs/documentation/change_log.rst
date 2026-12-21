@@ -7,6 +7,53 @@ Change log
 Note: All commits that change either model in- or output in any way are labeled as "breaking changes", excluding bug-fixes
 
 
+Version '0.5.3.12 2026-12-21'
+_____________________________
+
+Breaking changes
+----------------
+
+#. The default time integration is now second order Runge-Kutta (RK2), previously fourth order (RK4).
+   RK2 needs half the velocity interpolations and cell searches per time step, and with linearly interpolated velocity fields RK4 does not improve accuracy over RK2.
+   `Mørk, Nordam and Rühs (2025) <https://doi.org/10.5194/gmd-18-7831-2025>`_ showed that RK4 with linear interpolation only reaches second-order accuracy,
+   and the `KELP v1.0 <https://doi.org/10.48550/arXiv.2611.18528>`_ preprint (Kuznetsov et al., 2026) found RK2 and RK4 gave the same error with linear time interpolation,
+   and uses RK2 as its default. See :doc:`integration methods </documentation/features/integration_methods>`.
+   To reproduce results of earlier versions set the solver parameter ``RK_order=4``.
+#. A model ``time_step`` longer than the hindcast time step now raises an error.
+#. Numba's ``fastmath`` mode is no longer supported. The setting ``NUMBA_fastmath`` is now obsolete and raises an error.
+
+New features
+------------
+
+#. New ``BinomialDecay`` trajectory modifier. 
+   It decays an integer count particle property carried by each particle, e.g. DNA copies or individuals per particle, and kills the particle once its count reaches zero.
+#. Hindcasts are now checked for consistency when they are cataloged. 
+   An error is raised if some variables have a different number of time steps than the others (e.g. missing files for a variable, use the reader parameter ``drop_variables`` to ignore them),
+   or if a dimension has different sizes in different files (e.g. files downloaded with different settings).
+#. New reader parameter ``hindcast_catalog_cache_file``.
+   The catalog of hindcast files, variables and times is saved to this JSON file and read from it in later runs, which speeds up start-up for hindcasts with many files.
+#. Run timings are now reported as a tree, e.g. "Time stepping / RK integration / Find horizontal cell", 
+   so code called from several places is timed separately for each caller. 
+
+Bug fixes
+---------
+
+#. Unknown class parameters are errors again. Since v0.5.3.5, misspelled or unknown parameters of classes (e.g. ``max_count_per_particles``
+   instead of ``max_count_per_particle``) were ignored without notice, so the run used the default value. Obsolete class parameters were
+   also accepted without an error, and deprecated ones without a warning.
+   **Scripts with a misspelled class parameter, which ran in earlier versions, now stop with an error.** Settings were always checked and are not affected.
+#. Fixed regridding of LSC and S-layer vertical grids to sigma levels (reader parameter ``regrid_z_to_sigma_levels``, on by default, e.g. SCHISM, FVCOM and Delft3D FM)
+   using the tide of the wrong hindcast time step to adjust the bottom-layer velocity, whenever a hindcast buffer fill did not start at the
+   beginning of the ring buffer (`GitHub issue #29 <https://github.com/oceantracker/oceantracker/issues/29>`__).
+#. Fixed time steps using stale values from the hindcast ring buffer (``time_buffer_size``).
+   When the model time step did not evenly divide the hindcast time step, a time step that crossed into the next hindcast interval could read velocity, tide, water depth and dry cells
+   from a hindcast time step already overwritten in the buffer.
+   The buffer is now checked and refilled at every Runge-Kutta sub-step, and the hindcast time step before a given time is found correctly when the time is exactly at a hindcast time.
+   (`GitHub issue #30 <https://github.com/oceantracker/oceantracker/issues/30>`__)
+#. Fixed the setting ``NUMBA_cache_code`` being ignored. Compiled code is now cached on disk when it is ``True``, except in ``debug`` runs,
+   which always compile fresh code with bounds checking.
+
+
 Version '0.5.3.11 2026-11-19'
 _____________________________
 
