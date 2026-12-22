@@ -42,13 +42,17 @@ def calc_BC_cords_numba(x, n_cells, BCtransform, bc):
 @njitOTparallel
 def check_if_point_inside_triangle_connected_to_node(x, node, node_to_tri_map,tri_per_node, BCtransform, bc_walk_tol):
     # get BC cords of set of points x inside given cells and return in bc variable
+    # also return closest_tri, the attached triangle whose smallest BC is largest, ie the best start for a walk
+    # when the point is not inside any attached triangle, -1 if node has no triangles
     N = x.shape[0]
     is_inside_domain= np.full((N,),False)
     bc = np.zeros((N,3), dtype=np.float64)  # working space
     n_cell = np.full((N,),-1, np.int32)
+    closest_tri = np.full((N,), -1, np.int32)
 
     for n in prange(x.shape[0]):
         nn = node[n]
+        best_min_bc = -np.inf
         # loop over tri attached to node
         for m in range(tri_per_node[nn]):
             n_tri = node_to_tri_map[nn, m]
@@ -56,9 +60,15 @@ def check_if_point_inside_triangle_connected_to_node(x, node, node_to_tri_map,tr
             if bc[n,n_min] > -bc_walk_tol and bc[n, n_max] < 1. + bc_walk_tol:
                 # found triangle; stop so bc[n, :] stays consistent with n_cell[n]
                 n_cell[n] = n_tri
+                closest_tri[n] = n_tri
                 is_inside_domain[n]= True
                 break
-    return is_inside_domain, n_cell, bc
+            if bc[n, n_min] > best_min_bc:
+                best_min_bc = bc[n, n_min]
+                closest_tri[n] = n_tri
+
+    return is_inside_domain, n_cell, bc, closest_tri
+
 
 @njitOT
 def get_BC_transform_matrix(points, simplices):
