@@ -7,6 +7,20 @@ Change log
 Note: All commits that change either model in- or output in any way are labeled as "breaking changes", excluding bug-fixes
 
 
+Version '0.5.3.14 2026-12-23'
+_______________________________
+
+Bug fixes
+---------
+
+#. Release points were being discarded as "outside domain", and particles being killed after a failed triangle walk.
+   The initial cell search only tested the triangles attached to the nearest node, which misses the containing triangle on meshes with skinny triangles.
+   It now walks across triangles from the nearest node, and retries from the next nearest nodes if the walk stops at a concave domain boundary.
+#. ``BinomialDecay`` was slow and decayed large counts too fast.
+   Numba's binomial random numbers took time proportional to the count (2 ms per particle per time step for a count of a million)
+   Reimplementation based on numpy's algorithm.
+
+
 Version '0.5.3.13 2026-12-21'
 _______________________________
 
