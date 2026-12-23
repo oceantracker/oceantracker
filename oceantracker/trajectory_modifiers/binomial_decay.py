@@ -3,6 +3,7 @@ import numpy as np
 from oceantracker.trajectory_modifiers._base_trajectory_modifers import _BaseTrajectoryModifier
 from oceantracker.util.parameter_checking import ParamValueChecker as PVC
 from oceantracker.util.numba_util import njitOTparallel, prange
+from oceantracker.util.random_util import binomial
 from oceantracker.shared_info import shared_info as si
 
 
@@ -80,7 +81,7 @@ class BinomialDecay(_BaseTrajectoryModifier):
             if status[n] < 0: continue  # dead, or outside domain or open boundary
 
             # count held as float64, which is exact for whole numbers up to 2**53
-            remaining = np.random.binomial(np.int64(count[n]), prob_survival) if count[n] >= 1. else 0
+            remaining = binomial(np.int64(count[n]), prob_survival) if count[n] >= 1. else 0
             count[n] = remaining
             if remaining == 0:
                 status[n] = status_dead

@@ -21,6 +21,7 @@ from oceantracker.shared_info import shared_info as si
 from oceantracker.trajectory_modifiers._base_trajectory_modifers import _BaseTrajectoryModifier
 from oceantracker.trajectory_modifiers.binomial_decay import BinomialDecay
 from oceantracker.trajectory_modifiers.cull_rate import CullRate
+from oceantracker.util.random_util import binomial
 
 MOVING = 10
 DEAD = -5
@@ -46,6 +47,52 @@ def _assert_binomial_total(observed, n_trials, prob, label=''):
 # ---------------------------------------------------------------------------------------------
 # kernel tests, no OceanTracker run
 # ---------------------------------------------------------------------------------------------
+
+@njit
+def _binomial_draws(n, p, n_draws, seed):
+    np.random.seed(seed)
+    out = np.empty(n_draws, np.int64)
+    for i in range(n_draws):
+        out[i] = binomial(n, p)
+    return out
+
+
+@pytest.mark.parametrize('n, p', [
+    (20, 0.1), (20, 0.9),  # inversion, n*min(p, 1-p) <= 30
+    (1000, 0.02), (1000, 0.98),  # inversion, large n
+    (75, 0.45), (100, 0.6),  # BTPE
+    (400, 0.85), (5000, 0.3),  # BTPE, wide distributions
+])
+def test_binomial_sampler_distribution(n, p):
+    # each of the sampler's algorithms, and p above and below 0.5, against the binomial probabilities
+    x = _binomial_draws(n, p, 200_000, 5)
+    assert x.min() >= 0 and x.max() <= n
+    observed = np.bincount(x, minlength=n + 1)
+    expected = x.size * scipy_stats.binom.pmf(np.arange(n + 1), n, p)
+    ok = expected >= 5  # usual chi-square validity, pool the sparse tails
+    obs = np.append(observed[ok], observed[~ok].sum())
+    exp = np.append(expected[ok], expected[~ok].sum())
+    assert scipy_stats.chisquare(obs, exp * obs.sum() / exp.sum()).pvalue > 1e-4
+
+
+@pytest.mark.parametrize('n, p', [
+    (100_000, 0.5), (1_000_000, 0.5), (1_000_000, np.exp(-1. / 6.)),  # numba's np.random.binomial drew too few here
+    (10 ** 12, 0.5), (2 ** 53, 1e-3), (10 ** 12, 1e-11),
+])
+def test_binomial_sampler_large_n_unbiased(n, p):
+    x = _binomial_draws(n, p, 100_000, 6)
+    var = n * p * (1. - p)
+    assert abs(x.mean() - n * p) <= N_SIGMA * np.sqrt(var / x.size)
+    assert abs(x.var() / var - 1.) < 0.03  # sd of sample variance is 0.45%
+
+
+def test_binomial_sampler_edge_cases():
+    for n in (0, 1, 10 ** 12):
+        assert binomial(n, 0.) == 0
+        assert binomial(n, 1.) == n
+    assert binomial(0, 0.5) == 0
+    assert set(_binomial_draws(1, 0.3, 10_000, 7)) == {0, 1}
+
 
 def test_kernel_pulse_mean_and_binomial_distribution():
     _seed_numba_random(1)
@@ -73,9 +120,10 @@ def test_kernel_pulse_mean_and_binomial_distribution():
 
 
 def test_kernel_large_counts():
-    # n*p > 30 uses numba's BTPE algorithm, check it and that float64 counts stay exact
+    # n*p > 30 uses the BTPE algorithm, check it and that float64 counts stay exact
+    # numba's own np.random.binomial took ~2000 s per draw for a count of 1e12, and drew from fewer trials than the count
     _seed_numba_random(2)
-    n_part, copies, p = 10_000, 1e12, 0.5
+    n_part, copies, p = 1_000, 1e10, 0.5
     count = np.full(n_part, copies)
     status = np.full(n_part, MOVING, np.int8)
     _decay(count, status, p)
